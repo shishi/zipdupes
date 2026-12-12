@@ -1,0 +1,309 @@
+use crate::{archive, check, db::Db, model::*, os};
+use anyhow::{Result, ensure};
+use rayon::prelude::*;
+use std::{
+    collections::{BTreeMap, HashMap},
+    fs,
+    io::{IsTerminal, Read},
+    path::{Path, PathBuf},
+    sync::Arc,
+};
+use walkdir::WalkDir;
+
+fn failure(error: anyhow::Error) -> Content {
+    if error.chain().any(|cause| {
+        cause.downcast_ref::<std::io::Error>().is_some_and(|e| {
+            !matches!(
+                e.kind(),
+                std::io::ErrorKind::InvalidData | std::io::ErrorKind::UnexpectedEof
+            )
+        })
+    }) {
+        Content::Unreadable(error.to_string())
+    } else {
+        Content::Invalid(error.to_string())
+    }
+}
+
+pub fn canonical(p: &Path) -> Result<PathBuf> {
+    let mut dir = PathBuf::new();
+    for c in std::path::absolute(p)?.components() {
+        dir.push(c);
+        if matches!(c, std::path::Component::Prefix(_)) {
+            continue;
+        }
+        ensure!(
+            !os::is_link(&fs::symlink_metadata(&dir)?),
+            "リンク経由のパスは使用できません: {}",
+            p.display()
+        );
+    }
+    Ok(p.canonicalize()?)
+}
+pub fn roots(paths: &[PathBuf]) -> Result<Vec<PathBuf>> {
+    let mut out = Vec::new();
+    for p in paths {
+        let p = canonical(p)?;
+        ensure!(p.is_dir(), "入力にはディレクトリを指定してください");
+        if !out.contains(&p) {
+            out.push(p);
+        }
+    }
+    Ok(out)
+}
+pub fn member(p: &Path, roots: &[PathBuf]) -> Vec<usize> {
+    roots
+        .iter()
+        .enumerate()
+        .filter_map(|(i, r)| p.starts_with(r).then_some(i))
+        .collect()
+}
+fn zip(p: &Path, extra: bool) -> std::io::Result<bool> {
+    if let Some(ext) = p.extension() {
+        return Ok(ext.eq_ignore_ascii_case("zip") || ext.eq_ignore_ascii_case("cbz"));
+    }
+    if !extra {
+        return Ok(false);
+    }
+    let mut sig = [0; 4];
+    Ok(fs::File::open(p)?.read(&mut sig)? == 4 && matches!(&sig, b"PK\x03\x04" | b"PK\x05\x06"))
+}
+#[derive(Default)]
+pub struct Scan {
+    pub items: Vec<Archive>,
+    pub warnings: usize,
+    pub unreadable: Vec<PathBuf>,
+    pub cache_hits: usize,
+}
+impl Scan {
+    fn warn(&mut self, e: impl std::fmt::Display) {
+        self.warnings += 1;
+        eprintln!("警告: {e}");
+    }
+}
+struct File {
+    paths: Vec<PathBuf>,
+    stamp: Stamp,
+    hash: Option<String>,
+    content: Option<Arc<Content>>,
+}
+pub fn scan(
+    db: &Db,
+    roots: &[PathBuf],
+    opt: &crate::Input,
+    hash_all: bool,
+    fresh: bool,
+) -> Result<Scan> {
+    let mut out = Scan::default();
+    let mut files = BTreeMap::<String, File>::new();
+    let mut sizes = HashMap::<u64, usize>::new();
+    let progress = std::io::stderr().is_terminal();
+    if progress {
+        eprintln!("書庫を検索しています…");
+    }
+    for root in roots {
+        for entry in WalkDir::new(root)
+            .follow_links(false)
+            .follow_root_links(false)
+            .into_iter()
+            .filter_entry(|d| {
+                !d.file_type().is_symlink()
+                    && !fs::symlink_metadata(d.path()).is_ok_and(|m| os::is_link(&m))
+            })
+        {
+            check()?;
+            let e = match entry {
+                Ok(e) => e,
+                Err(e) => {
+                    out.unreadable.push(e.path().unwrap_or(root).to_owned());
+                    out.warn(e);
+                    continue;
+                }
+            };
+            if !e.file_type().is_file() {
+                continue;
+            }
+            let p = e.path();
+            match zip(p, opt.extensionless) {
+                Ok(false) => continue,
+                Err(e) => {
+                    out.warn(format!("{}: {e}", p.display()));
+                    continue;
+                }
+                _ => {}
+            }
+            let stamp = match os::stamp(p) {
+                Ok(s) => s,
+                Err(e) => {
+                    out.warn(format!("{}: {e}", p.display()));
+                    if out.items.iter().any(|a| a.path == p) {
+                        continue;
+                    }
+                    let Ok(meta) = fs::symlink_metadata(p) else {
+                        continue;
+                    };
+                    if !meta.is_file() || os::is_link(&meta) {
+                        continue;
+                    }
+                    let content = archive::parse(p, false).unwrap_or_else(failure);
+                    let stamp = Stamp {
+                        id: String::new(),
+                        size: meta.len(),
+                        modified: 0,
+                        changed: 0,
+                        links: 0,
+                        allocated: 0,
+                    };
+                    out.items.push(Archive {
+                        path: p.to_owned(),
+                        roots: member(p, roots),
+                        stamp,
+                        hash: archive::hash(p).ok(),
+                        content: Arc::new(content),
+                    });
+                    *sizes.entry(meta.len()).or_default() += 1;
+                    continue;
+                }
+            };
+            let f = files.entry(stamp.id.clone()).or_insert_with(|| {
+                *sizes.entry(stamp.size).or_default() += 1;
+                File {
+                    paths: vec![],
+                    stamp,
+                    hash: None,
+                    content: None,
+                }
+            });
+            if !f.paths.iter().any(|v| v == p) {
+                f.paths.push(p.to_owned())
+            }
+        }
+    }
+    let mut files: Vec<_> = files.into_values().collect();
+    if !opt.rehash && !fresh {
+        for f in &mut files {
+            if let Some((hash, content)) = db.load(&f.stamp)?
+                && !matches!(content, Content::Invalid(_))
+            {
+                f.hash = hash;
+                f.content = Some(Arc::new(content));
+                out.cache_hits += 1;
+            }
+        }
+    }
+    if progress {
+        eprintln!(
+            "{} 実体を照合します。キャッシュ {} 件",
+            files.len(),
+            out.cache_hits
+        )
+    }
+    files.par_iter_mut().try_for_each(|f| -> Result<()> {
+        check()?;
+        if (hash_all || sizes[&f.stamp.size] > 1) && f.hash.is_none() {
+            match archive::hash(&f.paths[0]) {
+                Ok(h) => f.hash = Some(h),
+                Err(e) => f.content = Some(Arc::new(Content::Unreadable(e.to_string()))),
+            }
+        }
+        Ok(())
+    })?;
+    let mut groups = BTreeMap::<String, Vec<File>>::new();
+    for f in files {
+        groups
+            .entry(
+                f.hash
+                    .clone()
+                    .unwrap_or_else(|| format!("id:{}", f.stamp.id)),
+            )
+            .or_default()
+            .push(f);
+    }
+    let mut groups: Vec<_> = groups.into_values().collect();
+    groups.par_iter_mut().try_for_each(|group| -> Result<()> {
+        check()?;
+        let content = group
+            .iter()
+            .find_map(|f| f.content.clone())
+            .unwrap_or_else(|| {
+                Arc::new(archive::parse(&group[0].paths[0], false).unwrap_or_else(failure))
+            });
+        for f in group {
+            f.content = Some(content.clone())
+        }
+        Ok(())
+    })?;
+    for f in groups.into_iter().flatten() {
+        let content = f.content.unwrap();
+        for path in f.paths {
+            if os::stamp(&path).ok().as_ref() != Some(&f.stamp) {
+                out.warn(format!("走査中に変更されました: {}", path.display()));
+                continue;
+            }
+            if let Content::Invalid(msg) | Content::Unreadable(msg) = content.as_ref() {
+                out.warn(format!("{}: {msg}", path.display()));
+            }
+            out.items.push(Archive {
+                roots: member(&path, roots),
+                path,
+                stamp: f.stamp.clone(),
+                hash: f.hash.clone(),
+                content: content.clone(),
+            });
+        }
+    }
+    out.items
+        .sort_by(|a, b| (&a.roots[0], &a.path).cmp(&(&b.roots[0], &b.path)));
+    let tx = db.0.unchecked_transaction()?;
+    check()?;
+    for a in &out.items {
+        check()?;
+        if !a.stamp.reliable() || matches!(*a.content, Content::Unreadable(_)) {
+            continue;
+        }
+        db.save(a)?;
+        db.bind_roots(a, roots)?
+    }
+    check()?;
+    tx.commit()?;
+    Ok(out)
+}
+pub fn deepen(
+    db: &Db,
+    items: &mut [Archive],
+    indices: &std::collections::HashSet<usize>,
+) -> Result<()> {
+    let mut known = HashMap::new();
+    let tx = db.0.unchecked_transaction()?;
+    for (i, a) in items.iter_mut().enumerate() {
+        if !indices.contains(&i) || !matches!(&*a.content, Content::Files(_)) {
+            continue;
+        }
+        check()?;
+        if !a.stamp.reliable() {
+            a.content = Arc::new(archive::parse(&a.path, true).unwrap_or_else(failure));
+            check()?;
+            continue;
+        }
+        let key = a
+            .hash
+            .clone()
+            .unwrap_or_else(|| format!("id:{}", a.stamp.id));
+        a.content = known
+            .entry(key)
+            .or_insert_with(|| Arc::new(archive::parse(&a.path, true).unwrap_or_else(failure)))
+            .clone();
+        check()?;
+        ensure!(
+            os::stamp(&a.path)? == a.stamp,
+            "走査中に書庫が変更されました"
+        );
+        if let Content::Invalid(msg) | Content::Unreadable(msg) = &*a.content {
+            eprintln!("警告: {}: {msg}", a.path.display());
+        }
+        db.save(a)?;
+    }
+    check()?;
+    tx.commit()?;
+    Ok(())
+}

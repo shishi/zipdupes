@@ -1,0 +1,456 @@
+use crate::model::*;
+use anyhow::{Context, Result, bail};
+use std::path::Path;
+
+pub fn is_link(meta: &std::fs::Metadata) -> bool {
+    #[cfg(windows)]
+    if meta.file_attributes() & REPARSE_POINT != 0 {
+        return true;
+    }
+    meta.file_type().is_symlink()
+}
+
+#[cfg(target_os = "linux")]
+use std::os::unix::{ffi::OsStrExt, fs::MetadataExt};
+
+#[cfg(target_os = "linux")]
+fn checked_meta(path: &Path) -> Result<std::fs::Metadata> {
+    let meta = std::fs::symlink_metadata(path)
+        .with_context(|| format!("属性を取得できません: {}", path.display()))?;
+    if is_link(&meta) {
+        bail!("シンボリックリンクは指定できません: {}", path.display());
+    }
+    Ok(meta)
+}
+
+#[cfg(target_os = "linux")]
+fn xattrs(path: &Path) -> Result<std::collections::BTreeMap<std::ffi::OsString, Vec<u8>>> {
+    xattr::list(path)?
+        .map(|name| {
+            let value = xattr::get(path, &name)?.context("属性が変更されました")?;
+            Ok((name, value))
+        })
+        .collect()
+}
+
+#[cfg(target_os = "linux")]
+pub fn stamp(path: &Path) -> Result<Stamp> {
+    let meta = checked_meta(path)?;
+    let modified = meta
+        .mtime()
+        .checked_mul(1_000_000_000)
+        .and_then(|v| v.checked_add(meta.mtime_nsec()))
+        .ok_or_else(|| anyhow::anyhow!("更新時刻を表現できません"))?;
+    let changed = meta
+        .ctime()
+        .checked_mul(1_000_000_000)
+        .and_then(|v| v.checked_add(meta.ctime_nsec()))
+        .ok_or_else(|| anyhow::anyhow!("変更時刻を表現できません"))?;
+    Ok(Stamp {
+        id: format!("{}:{}", meta.dev(), meta.ino()),
+        size: meta.len(),
+        modified,
+        changed,
+        links: meta.nlink(),
+        allocated: meta.blocks().saturating_mul(512),
+    })
+}
+
+#[cfg(target_os = "linux")]
+pub fn compatible(a: &Path, b: &Path) -> Result<()> {
+    let ma = checked_meta(a)?;
+    let mb = checked_meta(b)?;
+    if !ma.is_file() || !mb.is_file() {
+        bail!("通常ファイルを指定してください");
+    }
+    if ma.dev() != mb.dev() {
+        bail!("異なるボリュームにはリンクできません");
+    }
+    if ma.uid() != mb.uid() || ma.gid() != mb.gid() {
+        bail!("所有者またはグループが異なります");
+    }
+    if ma.mode() & 0o7777 != mb.mode() & 0o7777 {
+        bail!("アクセス権が異なります");
+    }
+    if xattrs(a)? != xattrs(b)? {
+        bail!("拡張属性またはアクセス制御リストが異なります");
+    }
+    Ok(())
+}
+
+#[cfg(target_os = "linux")]
+pub fn local_db(dir: &Path) -> Result<()> {
+    let meta = checked_meta(dir)?;
+    if !meta.is_dir() {
+        bail!("ディレクトリではありません: {}", dir.display());
+    }
+    let cpath = std::ffi::CString::new(dir.as_os_str().as_bytes())
+        .map_err(|_| anyhow::anyhow!("パスが不正です"))?;
+    let mut st: libc::statfs = unsafe { std::mem::zeroed() };
+    if unsafe { libc::statfs(cpath.as_ptr(), &mut st) } != 0 {
+        return Err(std::io::Error::last_os_error().into());
+    }
+    const LOCAL: &[u32] = &[
+        0xef53, 0x9123683e, 0x58465342, 0x01021994, 0x794c7630, 0xf2f52010, 0x2fc12fc1, 0x52654973,
+        0x3434, 0x4d44, 0x2011bab0, 0x7366746e, 0x24051905,
+    ];
+    if !LOCAL.contains(&(st.f_type as u32)) {
+        bail!("ローカルディスクに DB を置いてください: {}", dir.display());
+    }
+    Ok(())
+}
+
+#[cfg(windows)]
+use std::os::windows::{ffi::OsStrExt, fs::MetadataExt as WindowsMetadataExt, io::AsRawHandle};
+
+#[cfg(windows)]
+use windows_sys::Win32::{
+    Foundation::{HANDLE, HLOCAL, INVALID_HANDLE_VALUE, LocalFree},
+    Security::Authorization::{GetSecurityInfo, SE_FILE_OBJECT},
+    Security::{
+        ACL, DACL_SECURITY_INFORMATION, GetLengthSid, OWNER_SECURITY_INFORMATION,
+        PSECURITY_DESCRIPTOR, PSID,
+    },
+    Storage::FileSystem::{
+        FILE_BASIC_INFO, FILE_ID_INFO, FILE_INFO_BY_HANDLE_CLASS, FILE_STANDARD_INFO,
+        FileBasicInfo, FileIdInfo, FileStandardInfo, FindClose, FindFirstStreamW, FindNextStreamW,
+        FindStreamInfoStandard, GetDriveTypeW, GetFileInformationByHandleEx,
+        WIN32_FIND_STREAM_DATA,
+    },
+};
+
+#[cfg(windows)]
+const REPARSE_POINT: u32 = 0x0400;
+
+#[cfg(windows)]
+fn checked_meta(path: &Path) -> Result<std::fs::Metadata> {
+    let meta = std::fs::symlink_metadata(path)
+        .with_context(|| format!("属性を取得できません: {}", path.display()))?;
+    if is_link(&meta) || meta.file_attributes() & REPARSE_POINT != 0 {
+        bail!("リンクは指定できません: {}", path.display());
+    }
+    Ok(meta)
+}
+
+#[cfg(windows)]
+fn open_checked(path: &Path) -> Result<std::fs::File> {
+    checked_meta(path)?;
+    std::fs::File::open(path).with_context(|| format!("開けません: {}", path.display()))
+}
+
+#[cfg(windows)]
+fn by_handle<T>(handle: HANDLE, class: FILE_INFO_BY_HANDLE_CLASS, out: &mut T) -> Result<()> {
+    let ok = unsafe {
+        GetFileInformationByHandleEx(
+            handle,
+            class,
+            out as *mut T as *mut _,
+            std::mem::size_of::<T>() as u32,
+        )
+    };
+    if ok == 0 {
+        Err(std::io::Error::last_os_error().into())
+    } else {
+        Ok(())
+    }
+}
+
+#[cfg(windows)]
+fn file_id(handle: HANDLE) -> Result<FILE_ID_INFO> {
+    let mut info: FILE_ID_INFO = unsafe { std::mem::zeroed() };
+    by_handle(handle, FileIdInfo, &mut info)?;
+    Ok(info)
+}
+
+#[cfg(windows)]
+fn to_nanos(v: i64) -> i64 {
+    const EPOCH_100NS: i64 = 116_444_736_000_000_000;
+    v.saturating_sub(EPOCH_100NS).saturating_mul(100)
+}
+
+#[cfg(windows)]
+pub fn stamp(path: &Path) -> Result<Stamp> {
+    let file = open_checked(path)?;
+    let handle = file.as_raw_handle();
+    let id = file_id(handle)?;
+    let mut basic: FILE_BASIC_INFO = unsafe { std::mem::zeroed() };
+    by_handle(handle, FileBasicInfo, &mut basic)?;
+    let mut standard: FILE_STANDARD_INFO = unsafe { std::mem::zeroed() };
+    by_handle(handle, FileStandardInfo, &mut standard)?;
+    let hex: String = id
+        .FileId
+        .Identifier
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect();
+    Ok(Stamp {
+        id: format!("{:x}:{}", id.VolumeSerialNumber, hex),
+        size: standard.EndOfFile.max(0) as u64,
+        modified: to_nanos(basic.LastWriteTime),
+        changed: to_nanos(basic.ChangeTime),
+        links: standard.NumberOfLinks as u64,
+        allocated: standard.AllocationSize.max(0) as u64,
+    })
+}
+
+#[cfg(windows)]
+fn security(handle: HANDLE) -> Result<(Vec<u8>, Vec<u8>)> {
+    let mut owner: PSID = std::ptr::null_mut();
+    let mut dacl: *mut ACL = std::ptr::null_mut();
+    let mut sd: PSECURITY_DESCRIPTOR = std::ptr::null_mut();
+    let ret = unsafe {
+        GetSecurityInfo(
+            handle,
+            SE_FILE_OBJECT,
+            OWNER_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION,
+            &mut owner,
+            std::ptr::null_mut(),
+            &mut dacl,
+            std::ptr::null_mut(),
+            &mut sd,
+        )
+    };
+    if ret != 0 {
+        return Err(std::io::Error::from_raw_os_error(ret as i32).into());
+    }
+    let owner_bytes = if owner.is_null() {
+        Vec::new()
+    } else {
+        let len = unsafe { GetLengthSid(owner) } as usize;
+        unsafe { std::slice::from_raw_parts(owner.cast::<u8>(), len) }.to_vec()
+    };
+    let dacl_bytes = if dacl.is_null() {
+        Vec::new()
+    } else {
+        let len = unsafe { (*dacl).AclSize } as usize;
+        unsafe { std::slice::from_raw_parts(dacl.cast::<u8>(), len) }.to_vec()
+    };
+    if !sd.is_null() {
+        unsafe { LocalFree(sd as HLOCAL) };
+    }
+    Ok((owner_bytes, dacl_bytes))
+}
+
+#[cfg(windows)]
+fn streams(path: &Path) -> Result<Vec<(String, i64)>> {
+    let wide: Vec<u16> = path
+        .as_os_str()
+        .encode_wide()
+        .chain(std::iter::once(0))
+        .collect();
+    let mut data: WIN32_FIND_STREAM_DATA = unsafe { std::mem::zeroed() };
+    let find = unsafe {
+        FindFirstStreamW(
+            wide.as_ptr(),
+            FindStreamInfoStandard,
+            std::ptr::addr_of_mut!(data) as *mut _,
+            0,
+        )
+    };
+    if find == INVALID_HANDLE_VALUE {
+        return Err(std::io::Error::last_os_error().into());
+    }
+    let mut out = Vec::new();
+    loop {
+        let end = data
+            .cStreamName
+            .iter()
+            .position(|c| *c == 0)
+            .unwrap_or(data.cStreamName.len());
+        out.push((
+            String::from_utf16_lossy(&data.cStreamName[..end]),
+            data.StreamSize,
+        ));
+        if unsafe { FindNextStreamW(find, std::ptr::addr_of_mut!(data) as *mut _) } == 0 {
+            break;
+        }
+    }
+    let error = std::io::Error::last_os_error();
+    unsafe { FindClose(find) };
+    if error.raw_os_error() != Some(windows_sys::Win32::Foundation::ERROR_HANDLE_EOF as i32) {
+        return Err(error.into());
+    }
+    out.sort();
+    Ok(out)
+}
+
+#[cfg(windows)]
+pub fn compatible(a: &Path, b: &Path) -> Result<()> {
+    let fa = open_checked(a)?;
+    let fb = open_checked(b)?;
+    let ha = fa.as_raw_handle();
+    let hb = fb.as_raw_handle();
+    if file_id(ha)?.VolumeSerialNumber != file_id(hb)?.VolumeSerialNumber {
+        bail!("異なるボリュームにはリンクできません");
+    }
+    if security(ha)? != security(hb)? {
+        bail!("所有者またはアクセス制御リストが異なります");
+    }
+    use windows_sys::Win32::{
+        Storage::FileSystem::GetVolumeInformationByHandleW,
+        System::SystemServices::FILE_NAMED_STREAMS,
+    };
+    let mut flags = 0;
+    let null = std::ptr::null_mut();
+    if unsafe {
+        GetVolumeInformationByHandleW(
+            ha,
+            null,
+            0,
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+            &mut flags,
+            null,
+            0,
+        )
+    } == 0
+    {
+        return Err(std::io::Error::last_os_error().into());
+    }
+    if flags & FILE_NAMED_STREAMS != 0 && (streams(a)?.len() != 1 || streams(b)?.len() != 1) {
+        bail!("追加のデータストリームが存在します");
+    }
+    Ok(())
+}
+
+#[cfg(windows)]
+pub fn local_db(dir: &Path) -> Result<()> {
+    let meta = checked_meta(dir)?;
+    if !meta.is_dir() {
+        bail!("ディレクトリではありません: {}", dir.display());
+    }
+    let abs = if dir.is_absolute() {
+        dir.to_path_buf()
+    } else {
+        std::env::current_dir()?.join(dir)
+    };
+    let root = abs.ancestors().last().unwrap_or(dir);
+    if root.as_os_str().is_empty() {
+        bail!("ローカルディスクに DB を置いてください: {}", dir.display());
+    }
+    let wide: Vec<u16> = root
+        .as_os_str()
+        .encode_wide()
+        .chain(std::iter::once(0))
+        .collect();
+    match unsafe { GetDriveTypeW(wide.as_ptr()) } {
+        2 | 3 | 6 => Ok(()),
+        _ => bail!("ローカルディスクに DB を置いてください: {}", dir.display()),
+    }
+}
+
+#[cfg(not(any(target_os = "linux", windows)))]
+pub fn stamp(path: &Path) -> Result<Stamp> {
+    let _ = path;
+    bail!("未対応の OS です")
+}
+
+#[cfg(not(any(target_os = "linux", windows)))]
+pub fn compatible(a: &Path, b: &Path) -> Result<()> {
+    let _ = (a, b);
+    bail!("未対応の OS です")
+}
+
+#[cfg(not(any(target_os = "linux", windows)))]
+pub fn local_db(dir: &Path) -> Result<()> {
+    let meta = std::fs::symlink_metadata(dir)?;
+    if is_link(&meta) || !meta.is_dir() {
+        bail!("ローカルディレクトリを指定してください");
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fs;
+
+    fn setup() -> (tempfile::TempDir, std::path::PathBuf, std::path::PathBuf) {
+        let dir = tempfile::tempdir().unwrap();
+        let a = dir.path().join("a.bin");
+        let b = dir.path().join("b.bin");
+        fs::write(&a, b"abc").unwrap();
+        fs::write(&b, b"abc").unwrap();
+        (dir, a, b)
+    }
+
+    #[test]
+    fn stamp_uses_file_identity_and_size() {
+        let (_d, a, b) = setup();
+        let sa = stamp(&a).unwrap();
+        let sb = stamp(&b).unwrap();
+        assert_eq!(sa.size, 3);
+        assert_eq!(sb.size, 3);
+        assert_ne!(sa.id, sb.id);
+        assert!(!sa.id.is_empty());
+        assert!(sa.modified > 0);
+        assert_eq!(sa.links, 1);
+        assert_eq!(stamp(&a).unwrap(), sa);
+    }
+
+    #[test]
+    fn compatible_accepts_same_owner_files() {
+        let (_d, a, b) = setup();
+        compatible(&a, &a).unwrap();
+        compatible(&a, &b).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn file_is_not_link_symlink_is_link_and_rejected() {
+        let (_d, a, _b) = setup();
+        let meta = fs::symlink_metadata(&a).unwrap();
+        assert!(!is_link(&meta));
+        let link = _d.path().join("link.bin");
+        std::os::unix::fs::symlink(&a, &link).unwrap();
+        assert!(is_link(&fs::symlink_metadata(&link).unwrap()));
+        assert!(stamp(&link).is_err());
+        assert!(compatible(&a, &link).is_err());
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn compatible_rejects_mode_difference() {
+        use std::os::unix::fs::PermissionsExt;
+        let (_d, a, b) = setup();
+        fs::set_permissions(&b, fs::Permissions::from_mode(0o600)).unwrap();
+        assert!(compatible(&a, &b).is_err());
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn compatible_rejects_xattr_difference() {
+        let (_d, a, b) = setup();
+        let key = std::ffi::CString::new("user.zipdupes_test").unwrap();
+        let val = b"x";
+        let pa = std::ffi::CString::new(a.as_os_str().as_bytes()).unwrap();
+        let ok = unsafe {
+            libc::setxattr(
+                pa.as_ptr(),
+                key.as_ptr(),
+                val.as_ptr().cast::<libc::c_void>(),
+                val.len(),
+                0,
+            )
+        };
+        if ok == 0 {
+            assert!(compatible(&a, &b).is_err());
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn stamp_reports_linux_blocks() {
+        let (_d, a, _b) = setup();
+        let s = stamp(&a).unwrap();
+        assert!(s.allocated > 0);
+        assert!(s.changed >= s.modified || s.changed > 0);
+    }
+
+    #[test]
+    fn local_db_accepts_tempdir_and_rejects_file() {
+        let (d, a, _b) = setup();
+        local_db(d.path()).unwrap();
+        assert!(local_db(&a).is_err());
+    }
+}

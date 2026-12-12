@@ -1,0 +1,453 @@
+use crate::{
+    archive, check,
+    db::{Db, decode, encode},
+    model::*,
+    os,
+    scan::{canonical, member},
+};
+use anyhow::{Context, Result, bail, ensure};
+use rusqlite::params;
+use serde::{Deserialize, Serialize};
+use std::{
+    collections::{HashMap, HashSet},
+    fs,
+    io::{self, Write},
+    path::{Path, PathBuf},
+};
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Snapshot {
+    path: Vec<u8>,
+    stamp: Stamp,
+    hash: String,
+}
+impl Snapshot {
+    fn new(a: &Archive) -> Result<Self> {
+        let hash = match &a.hash {
+            Some(h) => h.clone(),
+            None => archive::hash(&a.path)?,
+        };
+        ensure!(os::stamp(&a.path)? == a.stamp, "走査後に変更されました");
+        Ok(Self {
+            path: encode(&a.path),
+            stamp: a.stamp.clone(),
+            hash,
+        })
+    }
+    fn register(&self, db: &Db, roots: &[PathBuf], updates: &HashMap<String, Stamp>) -> Result<()> {
+        let path = self.validate(updates)?;
+        let stamp = os::stamp(&path)?;
+        db.0.execute(
+            "INSERT OR IGNORE INTO files(id,size,mtime,changed) VALUES(?,?,?,?)",
+            params![
+                stamp.id,
+                i64::try_from(stamp.size)?,
+                stamp.modified,
+                stamp.changed
+            ],
+        )?;
+        db.0.execute("INSERT INTO paths VALUES(?,?,unixepoch()) ON CONFLICT(path) DO UPDATE SET file_id=excluded.file_id,seen_at=excluded.seen_at", params![self.path,stamp.id])?;
+        for i in member(&path, roots) {
+            db.0.execute(
+                "INSERT OR IGNORE INTO path_roots VALUES(?,?)",
+                params![self.path, encode(&roots[i])],
+            )?;
+        }
+        Ok(())
+    }
+    fn validate(&self, updates: &HashMap<String, Stamp>) -> Result<PathBuf> {
+        let p = decode(&self.path);
+        ensure!(
+            canonical(&p)? == p && p.is_file() && encode(&p) == self.path,
+            "パスが一致しません"
+        );
+        ensure!(
+            &os::stamp(&p)? == updates.get(&self.stamp.id).unwrap_or(&self.stamp),
+            "実体または更新情報が変わりました: {}",
+            p.display()
+        );
+        Ok(p)
+    }
+    fn read(&self, updates: &HashMap<String, Stamp>) -> Result<Content> {
+        let p = self.validate(updates)?;
+        ensure!(
+            archive::hash(&p)? == self.hash,
+            "書庫が変更されました: {}",
+            p.display()
+        );
+        let content = archive::parse(&p, true)?;
+        ensure!(
+            matches!(&content, Content::Encrypted)
+                || matches!(&content,Content::Files(x) if !x.is_empty()),
+            "空または無効な書庫です"
+        );
+        self.validate(updates)?;
+        Ok(content)
+    }
+}
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Operation {
+    target: Snapshot,
+    keepers: Vec<Snapshot>,
+    kind: Kind,
+}
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Plan {
+    version: u32,
+    roots: Vec<Vec<u8>>,
+    allowed: Vec<usize>,
+    action: Action,
+    allow_equivalent: bool,
+    quarantine: Option<Vec<u8>>,
+    operations: Vec<Operation>,
+}
+impl Plan {
+    pub fn new(
+        items: &[Archive],
+        choices: &[Choice],
+        roots: &[PathBuf],
+        allowed: Vec<usize>,
+        action: Action,
+        allow_equivalent: bool,
+        quarantine: Option<&Path>,
+    ) -> Result<Self> {
+        let operations = choices
+            .iter()
+            .map(|c| {
+                Ok(Operation {
+                    target: Snapshot::new(&items[c.target])?,
+                    keepers: c
+                        .keepers
+                        .iter()
+                        .map(|&i| Snapshot::new(&items[i]))
+                        .collect::<Result<_>>()?,
+                    kind: c.kind,
+                })
+            })
+            .collect::<Result<_>>()?;
+        Ok(Self {
+            version: 1,
+            roots: roots.iter().map(|p| encode(p)).collect(),
+            allowed,
+            action,
+            allow_equivalent,
+            quarantine: quarantine.map(canonical).transpose()?.map(|p| encode(&p)),
+            operations,
+        })
+    }
+    pub fn save(&self, path: &Path) -> Result<()> {
+        let mut file = fs::File::create_new(path)?;
+        serde_json::to_writer_pretty(&mut file, self)?;
+        file.sync_all()?;
+        Ok(())
+    }
+    pub fn run(&self, db: &Db, dry: bool, interactive: bool) -> Result<()> {
+        ensure!(self.version == 1, "不明な計画バージョンです");
+        let roots: Vec<_> = self.roots.iter().map(|p| decode(p)).collect();
+        ensure!(
+            crate::scan::roots(&roots)? == roots,
+            "入力ルートが変更されました"
+        );
+        let mut targets = HashSet::new();
+        let mut destinations = HashSet::new();
+        let mut updates = HashMap::new();
+        let mut remaining = HashMap::new();
+        let mut logical = 0;
+        let mut physical = 0;
+        for op in &self.operations {
+            let p = op.target.validate(&updates)?;
+            if self.action == Action::Quarantine {
+                ensure!(
+                    destinations.insert(p.file_name().unwrap().to_owned()),
+                    "隔離先でファイル名が重複します"
+                );
+            }
+            let m = member(&p, &roots);
+            ensure!(
+                !m.is_empty()
+                    && m.iter().all(|i| self.allowed.contains(i))
+                    && targets.insert(p.clone()),
+                "変更対象外または重複したパスです"
+            );
+            ensure!(
+                matches!(op.kind, Kind::Identical | Kind::Equivalent | Kind::Subset)
+                    || (interactive
+                        && self.action == Action::Delete
+                        && matches!(op.kind, Kind::Partial | Kind::UnionSubset)),
+                "自動実行できない分類です"
+            );
+            ensure!(
+                !op.keepers.is_empty() && (op.kind == Kind::UnionSubset || op.keepers.len() == 1),
+                "保存先が不正です"
+            );
+            if self.action == Action::Hardlink {
+                ensure!(
+                    op.kind == Kind::Identical
+                        || (self.allow_equivalent && op.kind == Kind::Equivalent),
+                    "リンク化できない分類です"
+                );
+            }
+            let s = &op.target.stamp;
+            let n = remaining.entry(&s.id).or_insert(s.links);
+            ensure!(*n > 0, "リンク数が不正です");
+            *n -= 1;
+            if *n == 0 && self.action != Action::Quarantine {
+                logical += s.size;
+                physical += s.allocated
+            }
+        }
+        for op in &self.operations {
+            for k in &op.keepers {
+                let p = k.validate(&updates)?;
+                ensure!(
+                    !targets.contains(&p)
+                        && !member(&p, &roots).is_empty()
+                        && k.stamp.id != op.target.stamp.id,
+                    "保存先が無効です"
+                );
+            }
+        }
+        if self.action == Action::Hardlink {
+            eprintln!("リンク後は内容と属性を共有し、一方の編集が他方にも反映されます。");
+            if self.allow_equivalent {
+                eprintln!("内部名・構造・圧縮・属性は保存側に置き換わります。")
+            }
+        }
+        eprintln!(
+            "計画 {} 件、削減見込み 論理 {logical} B / 物理 {physical} B",
+            self.operations.len()
+        );
+        for op in &self.operations {
+            check()?;
+            let p = op.target.validate(&updates)?;
+            let k = op.keepers[0].validate(&updates)?;
+            eprintln!(
+                "{} {}  保存 {}",
+                match self.action {
+                    Action::Delete => "削除",
+                    Action::Hardlink => "リンク",
+                    Action::Quarantine => "隔離",
+                },
+                p.display(),
+                k.display()
+            );
+            let dst = if self.action == Action::Quarantine {
+                let dir = decode(
+                    self.quarantine
+                        .as_ref()
+                        .context("隔離先を指定してください")?,
+                );
+                ensure!(
+                    canonical(&dir)? == dir
+                        && dir.is_dir()
+                        && member(&dir, &roots)
+                            .iter()
+                            .all(|i| self.allowed.contains(i)),
+                    "隔離先が不正です"
+                );
+                let dest = dir.join(p.file_name().unwrap());
+                ensure!(
+                    fs::symlink_metadata(&dest).is_err() && !dest.try_exists()?,
+                    "隔離先に同名ファイルがあります"
+                );
+                Some(dest)
+            } else {
+                None
+            };
+            if self.action == Action::Hardlink {
+                os::compatible(&p, &k)?;
+            }
+            if !verify(op, &updates, dry)? || dry {
+                continue;
+            }
+            let tmp = if self.action == Action::Hardlink {
+                Some(p.with_file_name(format!(
+                        ".zipdupes-{}-{}",
+                        std::process::id(),
+                        std::time::SystemTime::now()
+                            .duration_since(std::time::UNIX_EPOCH)?
+                            .as_nanos()
+                    )))
+            } else {
+                None
+            };
+            let tx = db.0.unchecked_transaction()?;
+            tx.execute(
+                "INSERT INTO operations(action,target,original,state) VALUES(?,?,?,'pending')",
+                params![
+                    format!("{:?}", self.action),
+                    op.target.path,
+                    op.target.stamp.id
+                ],
+            )?;
+            let id = tx.last_insert_rowid();
+            if self.action == Action::Hardlink {
+                op.target.register(db, &roots, &updates)?;
+                op.keepers[0].register(db, &roots, &updates)?;
+            }
+            if let Some(t) = &tmp {
+                tx.execute(
+                    "INSERT INTO pending_links VALUES(?,?)",
+                    params![id, encode(t)],
+                )?;
+            }
+            if self.action != Action::Delete {
+                let (path, s) = if let Some(d) = &dst {
+                    (d, &op.target)
+                } else {
+                    (&k, &op.keepers[0])
+                };
+                tx.execute(
+                    "INSERT INTO destinations VALUES(?,?,?)",
+                    params![id, encode(path), s.stamp.id],
+                )?;
+            }
+            tx.commit()?;
+            for s in &op.keepers {
+                s.validate(&updates)?;
+            }
+            op.target.validate(&updates)?;
+            check()?;
+            let old = os::stamp(&p)?;
+            match self.action {
+                Action::Delete => fs::remove_file(&p)?,
+                Action::Quarantine => {
+                    let to = dst.as_ref().unwrap();
+                    fs::hard_link(&p, to)?;
+                    ensure!(
+                        os::stamp(to)?.id == old.id && os::stamp(&p)?.id == old.id,
+                        "隔離先の実体が一致しません"
+                    );
+                    fs::remove_file(&p)?;
+                }
+                Action::Hardlink => {
+                    let t = tmp.as_ref().unwrap();
+                    let before = os::stamp(&k)?;
+                    fs::hard_link(&k, t)?;
+                    let replace = (|| -> Result<()> {
+                        let now = os::stamp(&k)?;
+                        ensure!(
+                            now.id == before.id
+                                && now.modified == before.modified
+                                && now.links == before.links + 1
+                                && os::stamp(t)? == now,
+                            "一時リンクが一致しません"
+                        );
+                        op.target.validate(&updates)?;
+                        os::compatible(&p, &k)?;
+                        fs::rename(t, &p)?;
+                        ensure!(os::stamp(&p)?.id == before.id, "置換後の実体が違います");
+                        updates.insert(before.id, os::stamp(&k)?);
+                        Ok(())
+                    })();
+                    if replace.is_err()
+                        && os::stamp(t).is_ok_and(|s| s.id == op.keepers[0].stamp.id)
+                    {
+                        fs::remove_file(t)?;
+                    }
+                    replace?;
+                }
+            }
+            crate::history::finish(
+                db,
+                id,
+                "done",
+                &p,
+                if self.action == Action::Hardlink {
+                    Some(&op.keepers[0].stamp.id)
+                } else {
+                    None
+                },
+            )?;
+            if old.links > 1 {
+                for s in self
+                    .operations
+                    .iter()
+                    .map(|o| &o.target)
+                    .filter(|s| s.stamp.id == old.id)
+                {
+                    if let Ok(cur) = os::stamp(&decode(&s.path))
+                        && cur.id == old.id
+                        && cur.modified == old.modified
+                        && cur.links == old.links - u64::from(self.action != Action::Quarantine)
+                    {
+                        updates.insert(old.id.clone(), cur);
+                        break;
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+}
+fn verify(op: &Operation, updates: &HashMap<String, Stamp>, dry: bool) -> Result<bool> {
+    let source = op.target.read(updates)?;
+    let mut seen = HashSet::new();
+    let mut pool = HashMap::new();
+    for k in &op.keepers {
+        ensure!(seen.insert(&k.stamp.id), "同じ実体を複数回指定できません");
+        let content = k.read(updates)?;
+        if op.kind == Kind::Identical {
+            ensure!(k.hash == op.target.hash, "バイナリが一致しません");
+            return Ok(true);
+        }
+        let Content::Files(entries) = content else {
+            bail!("暗号化書庫を内容比較できません")
+        };
+        for e in entries {
+            *pool
+                .entry((e.strong.context("検証できないエントリです")?, e.size))
+                .or_insert(0usize) += 1
+        }
+    }
+    let Content::Files(entries) = source else {
+        bail!("内容を検証できません")
+    };
+    let mut missing = vec![];
+    let mut common = 0;
+    for e in entries {
+        let count = pool
+            .entry((e.strong.clone().context("強ハッシュがありません")?, e.size))
+            .or_default();
+        if *count > 0 {
+            *count -= 1;
+            common += 1
+        } else {
+            missing.push(e)
+        }
+    }
+    let extra = pool.values().any(|&n| n > 0);
+    if op.kind == Kind::Partial {
+        ensure!(
+            common > 0 && extra && !missing.is_empty(),
+            "部分重複の内容が変わりました"
+        );
+        eprintln!(
+            "失う固有ファイル {} 件、{} B",
+            missing.len(),
+            missing.iter().map(|e| e.size).sum::<u64>()
+        );
+        for e in missing {
+            eprintln!("{:?} {} B", e.name, e.size);
+        }
+        if dry {
+            return Ok(false);
+        }
+        eprint!(
+            "{} を削除するには DELETE と入力してください: ",
+            decode(&op.target.path).display()
+        );
+        io::stderr().flush()?;
+        let mut line = String::new();
+        io::stdin().read_line(&mut line)?;
+        return Ok(line.trim() == "DELETE");
+    }
+    ensure!(
+        missing.is_empty() && (op.kind != Kind::Equivalent || !extra),
+        "保存先の内容が一致しません"
+    );
+    Ok(true)
+}

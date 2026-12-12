@@ -1,0 +1,57 @@
+name: Build and test
+on: [push, pull_request, workflow_dispatch]
+permissions:
+  contents: read
+jobs:
+  binaries:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            target: x86_64-unknown-linux-musl
+            suffix: ""
+          - os: ubuntu-24.04-arm
+            target: aarch64-unknown-linux-musl
+            suffix: ""
+          - os: windows-latest
+            target: x86_64-pc-windows-msvc
+            suffix: .exe
+    runs-on: ${{ matrix.os }}
+    env:
+      TARGET: ${{ matrix.target }}
+      SUFFIX: ${{ matrix.suffix }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup toolchain install stable --profile minimal --component rustfmt,clippy --target "$TARGET"
+      - run: rustup default stable
+      - if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y musl-tools
+      - if: runner.os == 'Windows'
+        run: echo "RUSTFLAGS=-C target-feature=+crt-static" >> "$GITHUB_ENV"
+      - run: cargo fmt --check
+      - run: cargo clippy --locked --all-targets --all-features --target "$TARGET" -- -D warnings
+      - run: cargo test --locked --target "$TARGET"
+      - run: cargo build --release --locked --target "$TARGET"
+      - name: Test distribution
+        run: |
+          exe="target/$TARGET/release/zipdupes$SUFFIX"
+          python tools/safety.py "$exe"
+          python tools/verify.py "$exe"
+          if [[ "$RUNNER_OS" == Linux ]]; then
+            readelf -h "$exe"
+            if readelf -d "$exe" | grep NEEDED; then exit 1; fi
+          else
+            objdump -p "$exe" | grep 'DLL Name'
+          fi
+          mkdir dist
+          cp "$exe" "dist/zipdupes-$TARGET$SUFFIX"
+          cd dist
+          sha256sum zipdupes-* > SHA256SUMS
+      - uses: actions/upload-artifact@v4
+        with:
+          name: zipdupes-${{ matrix.target }}
+          path: dist/
