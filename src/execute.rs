@@ -177,6 +177,25 @@ impl Plan {
             crate::scan::roots(&roots)? == roots,
             "入力ルートが変更されました"
         );
+        let quarantine = if self.action == Action::Quarantine && !self.operations.is_empty() {
+            let dir = decode(
+                self.quarantine
+                    .as_ref()
+                    .context("隔離先を指定してください")?,
+            );
+            ensure!(
+                canonical(&dir)? == dir
+                    && dir.is_dir()
+                    && member(&dir, &roots)
+                        .iter()
+                        .all(|i| self.allowed.contains(i)),
+                "隔離先が不正です"
+            );
+            let volume = os::volume_prefix(&dir)?;
+            Some((dir, volume))
+        } else {
+            None
+        };
         let mut targets = HashSet::new();
         let mut destinations = HashSet::new();
         let mut updates = HashMap::new();
@@ -185,7 +204,12 @@ impl Plan {
         let mut physical = 0;
         for op in &mut self.operations {
             let p = op.target.refresh()?;
-            if self.action == Action::Quarantine {
+            if let Some((_, volume)) = &quarantine {
+                ensure!(
+                    op.target.stamp.id.starts_with(volume),
+                    "{} と隔離先のボリュームが異なります。同じボリュームの隔離先を指定してください。",
+                    p.display()
+                );
                 ensure!(
                     destinations.insert(p.file_name().unwrap().to_owned()),
                     "隔離先でファイル名が重複します"
@@ -260,20 +284,8 @@ impl Plan {
                 p.display(),
                 k.display()
             );
-            let dst = if self.action == Action::Quarantine {
-                let dir = decode(
-                    self.quarantine
-                        .as_ref()
-                        .context("隔離先を指定してください")?,
-                );
-                ensure!(
-                    canonical(&dir)? == dir
-                        && dir.is_dir()
-                        && member(&dir, &roots)
-                            .iter()
-                            .all(|i| self.allowed.contains(i)),
-                    "隔離先が不正です"
-                );
+            let dst = if let Some((dir, _)) = &quarantine {
+                ensure!(canonical(dir)? == *dir && dir.is_dir(), "隔離先が不正です");
                 let dest = dir.join(p.file_name().unwrap());
                 ensure!(
                     fs::symlink_metadata(&dest).is_err() && !dest.try_exists()?,

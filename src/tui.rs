@@ -60,6 +60,7 @@ struct State<'a> {
     items: &'a [Archive],
     modifiable: &'a [bool],
     action: &'a mut Action,
+    hardlink_hint: &'static str,
     rows: Vec<Row>,
     groups: Vec<Group>,
     selected: HashSet<usize>,
@@ -362,6 +363,11 @@ impl<'a> State<'a> {
             items,
             modifiable,
             action,
+            hardlink_hint: if allow {
+                "同一・等価"
+            } else {
+                "同一のみ"
+            },
             rows,
             groups: Vec::new(),
             selected: HashSet::new(),
@@ -890,7 +896,8 @@ impl<'a> State<'a> {
             lines.push(format!("検索中: {}_ Enter:移動 Esc:取消", self.query));
         } else {
             lines.push(format!(
-                "d:削除 h:リンク(同一のみ) v:隔離 現在:{}",
+                "d:削除 h:リンク({}) v:隔離 現在:{}",
+                self.hardlink_hint,
                 action_label(*self.action)
             ));
         }
@@ -1103,6 +1110,25 @@ mod tests {
             kind,
             manual,
             equivalent_link: false,
+        }
+    }
+
+    #[test]
+    fn hardlink_hint_matches_equivalent_selection() {
+        let items = [
+            archive("a.zip", "1", 10, 1, 10, Some("a")),
+            archive("b.zip", "2", 10, 1, 10, Some("b")),
+        ];
+        let choices = [Choice {
+            target: 1,
+            keepers: vec![0],
+            kind: Kind::Equivalent,
+        }];
+        for (allow, hint) in [(false, "同一のみ"), (true, "同一・等価")] {
+            let mut action = Action::Hardlink;
+            let mut state = State::new(&items, &[true, true], &mut action, &choices, &[], allow);
+            assert_eq!(state.selected.contains(&1), allow);
+            assert!(state.main_lines(100, 24).last().unwrap().contains(hint));
         }
     }
 

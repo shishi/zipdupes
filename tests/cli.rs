@@ -370,3 +370,51 @@ fn modify_from_skips_protected_pairs_before_hashing_and_expansion() {
         3
     );
 }
+
+#[cfg(target_os = "linux")]
+#[test]
+fn quarantine_rejects_another_volume_before_writing() {
+    use std::os::unix::fs::MetadataExt;
+    let root = tempfile::tempdir().unwrap();
+    let dir = root.path();
+    let Ok(other) = fs::metadata("/dev/shm") else {
+        return;
+    };
+    if dir.metadata().unwrap().dev() == other.dev() {
+        return;
+    }
+    let target = dir.join("b.zip");
+    zip(&target, &[("file", "keep me")]);
+    fs::copy(&target, dir.join("a.zip")).unwrap();
+    for mode in [&["--dry-run"][..], &["--plan", "plan.json"], &["--auto"]] {
+        let out = Command::new(env!("CARGO_BIN_EXE_zipdupes"))
+            .current_dir(dir)
+            .args([
+                "find",
+                ".",
+                "--modify-from",
+                ".",
+                "--action",
+                "quarantine",
+                "--quarantine-dir",
+                "/dev/shm",
+                "--db",
+                "state.db",
+            ])
+            .args(mode)
+            .output()
+            .unwrap();
+        let err = String::from_utf8_lossy(&out.stderr);
+        assert!(
+            !out.status.success() && err.contains("ボリューム"),
+            "{mode:?}: {err}"
+        );
+        assert!(!dir.join("plan.json").exists());
+        assert!(target.exists() && dir.join("a.zip").exists());
+        let conn = rusqlite::Connection::open(dir.join("state.db")).unwrap();
+        let count: i64 = conn
+            .query_row("SELECT count(*) FROM operations", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(count, 0);
+    }
+}

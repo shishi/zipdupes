@@ -24,6 +24,11 @@ fn checked_meta(path: &Path) -> Result<std::fs::Metadata> {
 }
 
 #[cfg(target_os = "linux")]
+pub fn volume_prefix(dir: &Path) -> Result<String> {
+    Ok(format!("{}:", checked_meta(dir)?.dev()))
+}
+
+#[cfg(target_os = "linux")]
 fn xattrs(path: &Path) -> Result<std::collections::BTreeMap<std::ffi::OsString, Vec<u8>>> {
     xattr::list(path)?
         .map(|name| {
@@ -203,6 +208,20 @@ fn file_id(handle: HANDLE) -> Result<FILE_ID_INFO> {
 }
 
 #[cfg(windows)]
+pub fn volume_prefix(dir: &Path) -> Result<String> {
+    use std::os::windows::fs::OpenOptionsExt;
+    use windows_sys::Win32::Storage::FileSystem::{
+        FILE_FLAG_BACKUP_SEMANTICS, FILE_READ_ATTRIBUTES,
+    };
+    let file = std::fs::OpenOptions::new()
+        .access_mode(FILE_READ_ATTRIBUTES)
+        .custom_flags(FILE_FLAG_BACKUP_SEMANTICS)
+        .open(dir)?;
+    let id = file_id(file.as_raw_handle())?;
+    Ok(format!("{:x}:", id.VolumeSerialNumber))
+}
+
+#[cfg(windows)]
 fn to_nanos(v: i64) -> i64 {
     const EPOCH_100NS: i64 = 116_444_736_000_000_000;
     v.saturating_sub(EPOCH_100NS).saturating_mul(100)
@@ -377,6 +396,11 @@ pub fn local_db(dir: &Path) -> Result<()> {
         2 | 3 | 6 => Ok(()),
         _ => bail!("ローカルディスクに DB を置いてください: {}", dir.display()),
     }
+}
+
+#[cfg(not(any(target_os = "linux", windows)))]
+pub fn volume_prefix(_: &Path) -> Result<String> {
+    bail!("未対応の OS です")
 }
 
 #[cfg(not(any(target_os = "linux", windows)))]
