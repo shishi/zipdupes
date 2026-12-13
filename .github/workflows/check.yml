@@ -9,10 +9,10 @@ jobs:
       matrix:
         include:
           - os: ubuntu-latest
-            target: x86_64-unknown-linux-musl
+            target: x86_64-unknown-linux-gnu
             suffix: ""
           - os: ubuntu-24.04-arm
-            target: aarch64-unknown-linux-musl
+            target: aarch64-unknown-linux-gnu
             suffix: ""
           - os: windows-latest
             target: x86_64-pc-windows-msvc
@@ -28,10 +28,7 @@ jobs:
       - uses: actions/checkout@v4
       - run: rustup toolchain install stable --profile minimal --component rustfmt,clippy --target "$TARGET"
       - run: rustup default stable
-      - if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y musl-tools
-      - if: runner.os == 'Windows'
-        run: echo "RUSTFLAGS=-C target-feature=+crt-static" >> "$GITHUB_ENV"
+      - run: echo "RUSTFLAGS=-C target-feature=+crt-static" >> "$GITHUB_ENV"
       - run: cargo fmt --check
       - run: cargo clippy --locked --all-targets --all-features --target "$TARGET" -- -D warnings
       - run: cargo test --locked --target "$TARGET"
@@ -43,7 +40,10 @@ jobs:
           python tools/verify.py "$exe"
           if [[ "$RUNNER_OS" == Linux ]]; then
             readelf -h "$exe"
-            if readelf -d "$exe" | grep NEEDED; then exit 1; fi
+            headers="$(readelf -W -l "$exe")" || exit 1
+            if [[ "$headers" == *INTERP* ]]; then exit 1; fi
+            dynamic="$(readelf -W -d "$exe")" || exit 1
+            if [[ "$dynamic" == *NEEDED* ]]; then exit 1; fi
           else
             objdump -p "$exe" | grep 'DLL Name'
           fi
