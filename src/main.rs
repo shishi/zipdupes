@@ -102,8 +102,11 @@ enum Format {
     Text,
     Json,
     Jsonl,
-    #[value(help = "見出し付き TSV。予行または計画保存時は検証済みの操作だけを出力")]
-    List,
+    #[value(
+        alias = "list",
+        help = "見出し付き CSV（別名 list）。予行または計画保存時は検証済みの操作だけを出力"
+    )]
+    Csv,
 }
 #[derive(ValueEnum, Clone, Copy, PartialEq)]
 enum Verification {
@@ -216,11 +219,11 @@ fn run() -> Result<()> {
     }
     let cli = Cli::parse_from(args);
     if let Command::Find(f) = &cli.cmd
-        && f.format == Format::List
+        && f.format == Format::Csv
     {
         ensure!(
             !f.interactive && (!f.auto || f.dry_run),
-            "--format list は対話操作や自動変更には使えません。予行には --dry-run を指定してください"
+            "--format csv は対話操作や自動変更には使えません。予行には --dry-run を指定してください"
         );
     }
     ctrlc::set_handler(|| CANCEL.store(true, Ordering::Relaxed))?;
@@ -257,15 +260,36 @@ fn run() -> Result<()> {
         | Command::Verify { input: i, .. } => (i, true),
     };
     let roots = scan::roots(&input.roots)?;
+    let allowed = match &cli.cmd {
+        Command::Find(f) => prepare_find(&roots, f)?,
+        _ => Vec::new(),
+    };
     let scope = serde_json::to_string(&roots.iter().map(|p| encode(p)).collect::<Vec<_>>())?;
     db.0.execute(
         "INSERT INTO scans(scope,state) VALUES(?,'started')",
         [scope],
     )?;
     let id = db.0.last_insert_rowid();
-    let mut scanned = scan::scan(&db, &roots, input, verify || input.hash_all, verify)?;
-    let allowed = match &cli.cmd {
-        Command::Find(f) => prepare_find(&db, &mut scanned, &roots, f)?,
+    let mut scanned = scan::scan(
+        &db,
+        &roots,
+        input,
+        &allowed,
+        verify || input.hash_all,
+        verify,
+    )?;
+    let writable = match &cli.cmd {
+        Command::Find(f) => {
+            let writable: Vec<_> = scanned
+                .items
+                .iter()
+                .map(|a| scan::selected(&a.roots, &allowed))
+                .collect();
+            if f.verification == Verification::Full || f.needs_plan() {
+                deepen_find(&db, &mut scanned, &writable, f)?;
+            }
+            writable
+        }
         Command::Verify { deep: true, .. } => {
             let indices = (0..scanned.items.len()).collect();
             scan::deepen(&db, &mut scanned, &indices)?;
@@ -288,7 +312,7 @@ fn run() -> Result<()> {
     let (mut candidates, mut results) = (0, 0);
     match cli.cmd {
         Command::Find(f) => {
-            (candidates, results) = find(&db, &scanned.items, &roots, &f, allowed)?;
+            (candidates, results) = find(&db, &scanned.items, &roots, &f, allowed, &writable)?;
         }
         Command::Scan(_) => println!("{} 件を走査しました", scanned.items.len()),
         Command::Verify { deep, .. } => history::verify(&db, &roots, &scanned, false, deep)?,
@@ -311,12 +335,7 @@ impl Find {
     }
 }
 
-fn prepare_find(
-    db: &Db,
-    scanned: &mut scan::Scan,
-    roots: &[PathBuf],
-    f: &Find,
-) -> Result<Vec<usize>> {
+fn prepare_find(roots: &[PathBuf], f: &Find) -> Result<Vec<usize>> {
     let change = f.needs_plan();
     ensure!(
         (0.0..=1.0).contains(&f.filters.min_overlap)
@@ -336,7 +355,7 @@ fn prepare_find(
         !change || action != Action::Quarantine || f.quarantine_dir.is_some(),
         "隔離には --quarantine-dir が必要です"
     );
-    let allowed: Vec<usize> = scan::roots(&f.modify_from)?
+    scan::roots(&f.modify_from)?
         .iter()
         .map(|p| {
             roots
@@ -344,23 +363,22 @@ fn prepare_find(
                 .position(|r| r == p)
                 .context("--modify-from には入力ルートを指定してください")
         })
-        .collect::<Result<_>>()?;
-    let full = f.verification == Verification::Full;
-    if full || change {
-        let mut indices = HashSet::new();
-        let mut all = f.filters.clone();
-        all.no_partial = false;
-        all.min_common = 1;
-        all.min_overlap = 0.;
-        all.min_jaccard = 0.;
-        compare::compare(&scanned.items, &all, false, |h| {
-            indices.extend([h.a, h.b]);
-            indices.extend(h.others);
-            check()
-        })?;
-        scan::deepen(db, scanned, &indices)?;
-    }
-    Ok(allowed)
+        .collect()
+}
+
+fn deepen_find(db: &Db, scanned: &mut scan::Scan, writable: &[bool], f: &Find) -> Result<()> {
+    let mut indices = HashSet::new();
+    let mut all = f.filters.clone();
+    all.no_partial = false;
+    all.min_common = 1;
+    all.min_overlap = 0.;
+    all.min_jaccard = 0.;
+    compare::compare(&scanned.items, &all, false, writable, |h| {
+        indices.extend([h.a, h.b]);
+        indices.extend(h.others);
+        check()
+    })?;
+    scan::deepen(db, scanned, &indices)
 }
 
 fn list_path(path: &std::path::Path) -> String {
@@ -390,17 +408,14 @@ fn find(
     roots: &[PathBuf],
     f: &Find,
     allowed: Vec<usize>,
+    writable: &[bool],
 ) -> Result<(u64, u64)> {
     let full = f.verification == Verification::Full;
     let change = f.needs_plan();
     let mut action = f.action.unwrap_or(Action::Delete);
-    let writable: Vec<_> = items
-        .iter()
-        .map(|a| a.roots.iter().all(|i| allowed.contains(i)))
-        .collect();
     let mut planner = planner::Planner::new(
         items,
-        &writable,
+        writable,
         f.keep,
         action,
         f.allow_equivalent_hardlinks,
@@ -409,7 +424,7 @@ fn find(
         let mut strict = f.filters.clone();
         strict.ignore_multiplicity = false;
         strict.no_partial = true;
-        compare::compare(items, &strict, true, |h| {
+        compare::compare(items, &strict, true, writable, |h| {
             planner.push(&h);
             check()
         })?;
@@ -417,14 +432,17 @@ fn find(
     let mut manual = vec![];
     let mut partial = HashSet::new();
     let mut count = 0u64;
-    let plan_list = f.format == Format::List && (f.dry_run || f.plan.is_some());
-    let mut output = io::BufWriter::new(io::stdout().lock());
+    let plan_list = f.format == Format::Csv && (f.dry_run || f.plan.is_some());
+    let mut output = io::BufWriter::new(io::stdout());
+    let mut csv = csv::WriterBuilder::new()
+        .terminator(csv::Terminator::CRLF)
+        .from_writer(io::stdout());
     if f.format == Format::Json {
         write!(output, "[")?
-    } else if f.format == Format::List && !plan_list {
-        writeln!(output, "分類\t判定\t書庫A\t書庫B")?;
+    } else if f.format == Format::Csv && !plan_list {
+        csv.write_record(["分類", "判定", "書庫A", "書庫B"])?;
     }
-    let candidates = compare::compare(items, &f.filters, full || change, |h| {
+    let candidates = compare::compare(items, &f.filters, full || change, writable, |h| {
         check()?;
         if change && !f.filters.ignore_multiplicity {
             planner.push(&h);
@@ -458,7 +476,7 @@ fn find(
             Kind::Equivalent | Kind::Partial | Kind::UnionSubset | Kind::Subset
         ) && !full
             && !change;
-        if f.format == Format::List {
+        if f.format == Format::Csv {
             let right = if h.kind == Kind::UnionSubset {
                 let paths: Vec<_> = h
                     .others
@@ -469,14 +487,14 @@ fn find(
             } else {
                 list_path(&items[h.b].path)
             };
-            writeln!(
-                output,
-                "{}\t{}\t{}\t{}",
-                serde_json::to_value(h.kind)?.as_str().unwrap(),
+            let kind = serde_json::to_value(h.kind)?;
+            let left = list_path(&items[h.a].path);
+            csv.write_record([
+                kind.as_str().unwrap(),
                 if candidate { "候補" } else { "確認済" },
-                list_path(&items[h.a].path),
-                right
-            )?;
+                left.as_str(),
+                right.as_str(),
+            ])?;
             count += 1;
             return Ok(());
         }
@@ -535,7 +553,7 @@ fn find(
                 items,
                 &choices,
                 &manual,
-                &writable,
+                writable,
                 &mut action,
                 f.allow_equivalent_hardlinks,
             )?;
@@ -555,26 +573,30 @@ fn find(
             p.save(path)?;
         }
         if plan_list {
-            writeln!(output, "操作\t分類\t対象\t残す書庫\t対象サイズ(B)")?;
+            csv.write_record(["操作", "分類", "対象", "残す書庫", "対象サイズ(B)"])?;
             for c in &choices {
                 check()?;
-                writeln!(
-                    output,
-                    "{}\t{}\t{}\t{}\t{}",
+                let kind = serde_json::to_value(c.kind)?;
+                let target = list_path(&items[c.target].path);
+                let keeper = list_path(&items[c.keepers[0]].path);
+                let size = items[c.target].stamp.size.to_string();
+                csv.write_record([
                     match action {
                         Action::Delete => "削除",
                         Action::Hardlink => "リンク",
                         Action::Quarantine => "隔離",
                     },
-                    serde_json::to_value(c.kind)?.as_str().unwrap(),
-                    list_path(&items[c.target].path),
-                    list_path(&items[c.keepers[0]].path),
-                    items[c.target].stamp.size,
-                )?;
+                    kind.as_str().unwrap(),
+                    target.as_str(),
+                    keeper.as_str(),
+                    size.as_str(),
+                ])?;
             }
-            output.flush()?;
             count = choices.len() as u64;
         }
+    }
+    if f.format == Format::Csv {
+        csv.flush()?;
     }
     Ok((candidates, count))
 }

@@ -11,10 +11,10 @@ Linux x86_64・ARM64 では対象 CPU の glibc 静的リンク版を `zipdupes`
 ```sh
 zipdupes A B
 zipdupes find A B --cross-only --verification full --format json
-zipdupes find A B --modify-from A --action delete --dry-run --format list > deletions.tsv
+zipdupes find A B --modify-from A --action delete --dry-run --format csv > deletions.csv
 ```
 
-最後の例では書庫を変更せず、A の削除候補と残す書庫の一覧を `deletions.tsv` に保存します。B は保護されます。実際に操作する前にバックアップを取り、書庫を更新するほかのプログラムを止めてください。削除はごみ箱を経由しません。
+最後の例では書庫を変更せず、A の削除候補と残す書庫の一覧を `deletions.csv` に保存します。B は保護されます。実際に操作する前にバックアップを取り、書庫を更新するほかのプログラムを止めてください。削除はごみ箱を経由しません。
 
 ## 分類と安全性
 
@@ -53,7 +53,7 @@ zipdupes.exe find A B --format json
 | コマンド | 用途とオプション |
 |---|---|
 | `[find] A [B ...]` | 全ルート内と相互を検索。`--cross-only`・`--include-hardlinks`・`--ignore-multiplicity`・`--union-coverage`・`--no-partial`・`--min-common 1`・`--min-overlap 0`・`--min-jaccard 0` |
-| `find` の出力・検証 | `--format text`（json・jsonl・list）・`--verification on-delete`（metadata・full） |
+| `find` の出力・検証 | `--format text`（json・jsonl・csv）・`--verification on-delete`（metadata・full） |
 | `find` の変更 | `--modify-from`（別名 `--delete-from`）・`--action`（delete・hardlink・quarantine）・`--quarantine-dir`・`--allow-equivalent-hardlinks`・`--keep first`（smallest・largest・oldest・newest） |
 | `find` の実行 | `--interactive`・`--auto`・`--dry-run`・`--plan PATH`。既定は表示のみ |
 | `apply PATH` | 計画を再検証して実行。`--dry-run` で確認のみ |

@@ -87,16 +87,21 @@ struct File {
     hash: Option<String>,
     content: Option<Arc<Content>>,
 }
+pub fn selected(membership: &[usize], allowed: &[usize]) -> bool {
+    allowed.is_empty() || membership.iter().all(|i| allowed.contains(i))
+}
+
 pub fn scan(
     db: &Db,
     roots: &[PathBuf],
     opt: &crate::Input,
+    allowed: &[usize],
     hash_all: bool,
     fresh: bool,
 ) -> Result<Scan> {
     let mut out = Scan::default();
     let mut files = BTreeMap::<String, File>::new();
-    let mut sizes = HashMap::<u64, usize>::new();
+    let mut sizes = HashMap::<u64, (usize, bool)>::new();
     let progress = std::io::stderr().is_terminal();
     if progress {
         eprintln!("書庫を検索しています…");
@@ -135,6 +140,7 @@ pub fn scan(
                 }
                 _ => {}
             }
+            let in_scope = allowed.is_empty() || selected(&member(p, roots), allowed);
             let stamp = match os::stamp(p) {
                 Ok(s) => s,
                 Err(e) => {
@@ -161,15 +167,19 @@ pub fn scan(
                         path: p.to_owned(),
                         roots: member(p, roots),
                         stamp,
-                        hash: archive::hash(p).ok(),
+                        hash: None,
                         content: Arc::new(content),
                     });
-                    *sizes.entry(meta.len()).or_default() += 1;
+                    let group = sizes.entry(meta.len()).or_default();
+                    group.0 += 1;
+                    group.1 |= in_scope;
                     continue;
                 }
             };
+            let group = sizes.entry(stamp.size).or_default();
+            group.1 |= in_scope;
             let f = files.entry(stamp.id.clone()).or_insert_with(|| {
-                *sizes.entry(stamp.size).or_default() += 1;
+                group.0 += 1;
                 File {
                     paths: vec![],
                     stamp,
@@ -180,6 +190,16 @@ pub fn scan(
             if !f.paths.iter().any(|v| v == p) {
                 f.paths.push(p.to_owned())
             }
+        }
+    }
+    let needs_hash = |size| {
+        let (count, selected) = sizes[&size];
+        hash_all || (count > 1 && selected)
+    };
+    for item in &mut out.items {
+        check()?;
+        if needs_hash(item.stamp.size) {
+            item.hash = archive::hash(&item.path).ok();
         }
     }
     let mut files: Vec<_> = files.into_values().collect();
@@ -203,7 +223,7 @@ pub fn scan(
     }
     files.par_iter_mut().try_for_each(|f| -> Result<()> {
         check()?;
-        if (hash_all || sizes[&f.stamp.size] > 1) && f.hash.is_none() {
+        if needs_hash(f.stamp.size) && f.hash.is_none() {
             match archive::hash(&f.paths[0]) {
                 Ok(h) => f.hash = Some(h),
                 Err(e) => f.content = Some(Arc::new(Content::Unreadable(e.to_string()))),

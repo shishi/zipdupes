@@ -155,7 +155,7 @@ fn list_path(p: &Path) -> String {
 }
 
 #[test]
-fn list_outputs_tsv_header_rows_and_stats() {
+fn list_outputs_csv_header_rows_and_stats() {
     let root = tempfile::tempdir().unwrap();
     let dir = root.path();
     let a = dir.join("a.zip");
@@ -167,13 +167,16 @@ fn list_outputs_tsv_header_rows_and_stats() {
         &["find", ".", "--format", "list", "--no-db", "--stats"],
     );
     assert_eq!(
-        stdout.lines().collect::<Vec<_>>(),
-        [
-            "分類\t判定\t書庫A\t書庫B",
-            &format!("IDENTICAL\t確認済\t{}\t{}", list_path(&a), list_path(&b))
-        ]
+        stdout,
+        format!(
+            "分類,判定,書庫A,書庫B\r\nIDENTICAL,確認済,{},{}\r\n",
+            list_path(&a),
+            list_path(&b)
+        )
     );
     assert_eq!(stats_results(&stderr), 1);
+    let (csv_stdout, _) = run_success(dir, &["find", ".", "--format", "csv", "--no-db"]);
+    assert_eq!(csv_stdout, stdout);
 
     let empty = dir.join("empty");
     fs::create_dir(&empty).unwrap();
@@ -188,8 +191,19 @@ fn list_outputs_tsv_header_rows_and_stats() {
             "--stats",
         ],
     );
-    assert_eq!(stdout, "分類\t判定\t書庫A\t書庫B\n");
+    assert_eq!(stdout, "分類,判定,書庫A,書庫B\r\n");
     assert_eq!(stats_results(&stderr), 0);
+    let (stdout, _) = run_success(
+        dir,
+        &[
+            "find",
+            empty.to_str().unwrap(),
+            "--format",
+            "csv",
+            "--no-db",
+        ],
+    );
+    assert_eq!(stdout, "分類,判定,書庫A,書庫B\r\n");
 }
 
 #[test]
@@ -229,18 +243,32 @@ fn list_dry_run_delete_shows_only_modifiable_target() {
         ],
     );
     assert_eq!(
-        stdout.lines().collect::<Vec<_>>(),
-        [
-            "操作\t分類\t対象\t残す書庫\t対象サイズ(B)",
-            &format!(
-                "削除\tIDENTICAL\t{}\t{}\t{}",
-                list_path(&target),
-                list_path(&keeper),
-                size
-            )
-        ]
+        stdout,
+        format!(
+            "操作,分類,対象,残す書庫,対象サイズ(B)\r\n削除,IDENTICAL,{},{},{}\r\n",
+            list_path(&target),
+            list_path(&keeper),
+            size
+        )
     );
     assert_eq!(stats_results(&stderr), 1);
+    let (csv_stdout, _) = run_success(
+        dir,
+        &[
+            "find",
+            keep_dir.to_str().unwrap(),
+            mod_dir.to_str().unwrap(),
+            "--format",
+            "csv",
+            "--modify-from",
+            mod_dir.to_str().unwrap(),
+            "--action",
+            "delete",
+            "--dry-run",
+            "--no-db",
+        ],
+    );
+    assert_eq!(csv_stdout, stdout);
     for (path, bytes) in paths.iter().zip(&before) {
         assert_eq!(fs::read(path).unwrap(), *bytes);
     }
@@ -262,4 +290,83 @@ fn list_distinguishes_invalid_bytes_from_literal_names() {
     assert!(rows.contains(r"file\xff.zip"));
     assert!(rows.contains(r"file\\xff.zip"));
     assert!(rows.contains("file�.zip"));
+}
+
+#[test]
+fn list_csv_quotes_comma_in_path() {
+    let root = tempfile::tempdir().unwrap();
+    let dir = root.path();
+    let a = dir.join("a,b.zip");
+    zip(&a, &[("file", "keep me")]);
+    let b = dir.join("c,d.zip");
+    fs::copy(&a, &b).unwrap();
+    let (stdout, _) = run_success(dir, &["find", ".", "--format", "list", "--no-db"]);
+    assert!(stdout.starts_with("分類,判定,書庫A,書庫B\r\n"));
+    assert!(stdout.ends_with("\r\n"));
+    assert!(stdout.contains(&format!("\"{}\"", list_path(&a))));
+    assert!(stdout.contains(&format!("\"{}\"", list_path(&b))));
+}
+
+#[cfg(unix)]
+#[test]
+fn list_csv_quotes_quote_in_path() {
+    let root = tempfile::tempdir().unwrap();
+    let dir = root.path();
+    let a = dir.join("a\"b.zip");
+    zip(&a, &[("file", "keep me")]);
+    let b = dir.join("c\"d.zip");
+    fs::copy(&a, &b).unwrap();
+    let (stdout, _) = run_success(dir, &["find", ".", "--format", "csv", "--no-db"]);
+    assert!(stdout.starts_with("分類,判定,書庫A,書庫B\r\n"));
+    assert!(stdout.ends_with("\r\n"));
+    assert!(stdout.contains(&format!("\"{}\"", list_path(&a).replace('"', "\"\""))));
+    assert!(stdout.contains(&format!("\"{}\"", list_path(&b).replace('"', "\"\""))));
+}
+
+#[test]
+fn modify_from_skips_protected_pairs_before_hashing_and_expansion() {
+    let root = tempfile::tempdir().unwrap();
+    let dir = root.path();
+    for name in ["A", "B", "C"] {
+        fs::create_dir(dir.join(name)).unwrap();
+    }
+    zip(&dir.join("A/unique.zip"), &[("f", "X")]);
+    zip(&dir.join("B/one.zip"), &[("f", "shared")]);
+    fs::copy(dir.join("B/one.zip"), dir.join("C/two.zip")).unwrap();
+    let stats = |extra: &[&str]| {
+        let result = Command::new(env!("CARGO_BIN_EXE_zipdupes"))
+            .current_dir(dir)
+            .args([
+                "find",
+                "B",
+                "A",
+                "C",
+                "--verification",
+                "full",
+                "--stats",
+                "--no-db",
+            ])
+            .args(extra)
+            .output()
+            .unwrap();
+        let log = String::from_utf8(result.stderr).unwrap();
+        assert!(result.status.success(), "{log}");
+        let s = log.lines().find_map(|l| l.strip_prefix("STATS ")).unwrap();
+        serde_json::from_str::<serde_json::Value>(s).unwrap()
+    };
+    let protected = stats(&["--modify-from", "A"]);
+    for key in ["results", "candidates", "expanded", "hash_bytes"] {
+        assert_eq!(protected[key], 0, "{key}");
+    }
+    assert_eq!(stats(&[])["results"], 1);
+    assert_eq!(
+        stats(&["--modify-from", "A", "--modify-from", "C"])["results"],
+        1
+    );
+    fs::copy(dir.join("B/one.zip"), dir.join("A/three.zip")).unwrap();
+    assert_eq!(stats(&["--modify-from", "A"])["results"], 2);
+    assert_eq!(
+        stats(&["--modify-from", "A", "--modify-from", "C"])["results"],
+        3
+    );
 }

@@ -111,6 +111,7 @@ pub fn compare(
     items: &[Archive],
     f: &Filters,
     strong: bool,
+    writable: &[bool],
     mut emit: impl FnMut(Hit) -> Result<()>,
 ) -> Result<u64> {
     let preps: Vec<Prep> = items
@@ -166,45 +167,29 @@ pub fn compare(
     let mut candidates_total: u64 = 0;
     for b in 0..items.len() {
         crate::check()?;
-        let mut cand: BTreeSet<usize> = BTreeSet::new();
-        if preps[b].files {
-            for key in preps[b].counts.keys() {
-                if let Some(list) = index.get(key) {
-                    for &a in list {
-                        if a < b {
-                            cand.insert(a);
-                        } else {
-                            break;
-                        }
-                    }
-                }
+        if !writable[b] {
+            continue;
+        }
+        let mut cand = BTreeSet::new();
+        let mut add = |list: &[usize]| {
+            cand.extend(list.iter().copied().filter(|&a| a < b || !writable[a]));
+        };
+        for key in preps[b].counts.keys() {
+            if let Some(list) = index.get(key) {
+                add(list);
             }
         }
-        if !items[b].stamp.id.is_empty()
-            && let Some(list) = by_entity.get(items[b].stamp.id.as_str())
-        {
-            for &a in list {
-                if a < b {
-                    cand.insert(a);
-                } else {
-                    break;
-                }
-            }
+        if let Some(list) = by_entity.get(items[b].stamp.id.as_str()) {
+            add(list);
         }
         if let Some(h) = &items[b].hash
-            && !h.is_empty()
             && let Some(list) = by_hash.get(h.as_str())
         {
-            for &a in list {
-                if a < b {
-                    cand.insert(a);
-                } else {
-                    break;
-                }
-            }
+            add(list);
         }
 
         for a in cand {
+            let (a, b) = (a.min(b), a.max(b));
             candidates_total += 1;
             if same_entity(items, a, b) {
                 if f.include_hardlinks && (!f.cross_only || cross_ok(items, a, b)) {
@@ -279,6 +264,7 @@ pub fn compare(
 
     if items.len() == 2
         && candidates_total == 0
+        && (writable[0] || writable[1])
         && preps.iter().all(|p| p.files && p.total > 0)
         && (!f.cross_only || cross_ok(items, 0, 1))
     {
@@ -292,7 +278,11 @@ pub fn compare(
     }
     if f.union_coverage {
         for target in 0..items.len() {
-            if !items[target].stamp.reliable() || !preps[target].files || preps[target].total == 0 {
+            if !writable[target]
+                || !items[target].stamp.reliable()
+                || !preps[target].files
+                || preps[target].total == 0
+            {
                 continue;
             }
             let mut cand: BTreeSet<usize> = BTreeSet::new();
@@ -456,14 +446,24 @@ mod tests {
         }
     }
 
-    fn run(items: &[Archive], f: &Filters, strong: bool) -> (u64, Vec<Hit>) {
+    fn run_scoped(
+        items: &[Archive],
+        f: &Filters,
+        strong: bool,
+        writable: &[bool],
+    ) -> (u64, Vec<Hit>) {
         let mut hits = Vec::new();
-        let n = compare(items, f, strong, |h| {
+        let n = compare(items, f, strong, writable, |h| {
             hits.push(h);
             Ok(())
         })
         .unwrap();
         (n, hits)
+    }
+
+    fn run(items: &[Archive], f: &Filters, strong: bool) -> (u64, Vec<Hit>) {
+        let writable = vec![true; items.len()];
+        run_scoped(items, f, strong, &writable)
     }
 
     #[test]
@@ -746,6 +746,112 @@ mod tests {
             arch(2, "e2", &[], None, vec![entry(1, 10)]),
         ];
         let (_, hits) = run(&items, &f, false);
+        assert!(hits.iter().all(|h| h.kind != Kind::UnionSubset));
+    }
+
+    #[test]
+    fn writable_excludes_protected_pairs() {
+        let items = vec![
+            arch(0, "e0", &[], None, vec![entry(1, 10)]),
+            arch(1, "e1", &[], None, vec![entry(1, 10)]),
+            arch(2, "e2", &[], None, vec![entry(1, 10)]),
+        ];
+        let (n, hits) = run_scoped(&items, &filters(), false, &[true, false, false]);
+        assert_eq!(n, 2);
+        assert_eq!(
+            pairs(&hits),
+            vec![(Kind::Equivalent, 0, 1), (Kind::Equivalent, 0, 2)]
+        );
+
+        let (n, hits) = run_scoped(&items, &filters(), false, &[false, false, true]);
+        assert_eq!(n, 2);
+        assert_eq!(
+            pairs(&hits),
+            vec![(Kind::Equivalent, 0, 2), (Kind::Equivalent, 1, 2)]
+        );
+
+        let items = vec![
+            arch(0, "e0", &[], None, vec![entry(1, 10)]),
+            arch(1, "e1", &[], None, vec![entry(2, 10)]),
+        ];
+        let (n, hits) = run_scoped(&items, &filters(), false, &[false, false]);
+        assert_eq!(n, 0);
+        assert!(hits.is_empty());
+        let (n, hits) = run_scoped(&items, &filters(), false, &[false, true]);
+        assert_eq!(n, 0);
+        assert_eq!(pairs(&hits), vec![(Kind::Disjoint, 0, 1)]);
+        let (n, hits) = run_scoped(&items, &filters(), false, &[true, false]);
+        assert_eq!(n, 0);
+        assert_eq!(pairs(&hits), vec![(Kind::Disjoint, 0, 1)]);
+
+        let items = vec![
+            arch(0, "e0", &[0], None, vec![entry(1, 10)]),
+            arch(1, "e1", &[0], None, vec![entry(1, 10)]),
+            arch(2, "e2", &[1], None, vec![entry(1, 10)]),
+        ];
+        let mut f = filters();
+        f.cross_only = true;
+        let (n, hits) = run_scoped(&items, &f, false, &[true, false, false]);
+        assert_eq!(n, 2);
+        assert_eq!(pairs(&hits), vec![(Kind::Equivalent, 0, 2)]);
+
+        let items = vec![
+            arch(0, "e0", &[], Some("h"), vec![entry(1, 10)]),
+            arch(1, "e1", &[], Some("h"), vec![entry(2, 10)]),
+            arch(2, "e2", &[], Some("h"), vec![entry(3, 10)]),
+        ];
+        let (n, hits) = run_scoped(&items, &filters(), false, &[true, false, false]);
+        assert_eq!(n, 2);
+        assert_eq!(
+            pairs(&hits),
+            vec![(Kind::Identical, 0, 1), (Kind::Identical, 0, 2)]
+        );
+
+        let items = vec![
+            arch(0, "e0", &[], None, vec![entry(1, 10)]),
+            arch(1, "e0", &[], None, vec![entry(1, 10)]),
+            arch(2, "e0", &[], None, vec![entry(1, 10)]),
+        ];
+        let mut f = filters();
+        f.include_hardlinks = true;
+        let (n, hits) = run_scoped(&items, &f, false, &[true, false, false]);
+        assert_eq!(n, 2);
+        assert_eq!(
+            pairs(&hits),
+            vec![(Kind::Hardlinked, 0, 1), (Kind::Hardlinked, 0, 2)]
+        );
+    }
+
+    #[test]
+    fn writable_union_subset_target_only() {
+        let items = vec![
+            arch(
+                0,
+                "e0",
+                &[],
+                None,
+                vec![entry(1, 10), entry(2, 10), entry(3, 10)],
+            ),
+            arch(1, "e1", &[], None, vec![entry(1, 10), entry(2, 10)]),
+            arch(2, "e2", &[], None, vec![entry(3, 10)]),
+        ];
+        let mut f = filters();
+        f.union_coverage = true;
+
+        let (_, hits) = run_scoped(&items, &f, false, &[true, false, false]);
+        let unions: Vec<_> = hits
+            .iter()
+            .filter(|h| h.kind == Kind::UnionSubset)
+            .collect();
+        assert_eq!(unions.len(), 1);
+        assert_eq!((unions[0].a, unions[0].b), (0, 1));
+        assert_eq!(unions[0].others, vec![1, 2]);
+
+        let (_, hits) = run_scoped(&items, &f, false, &[false, true, true]);
+        assert_eq!(
+            pairs(&hits),
+            vec![(Kind::Subset, 1, 0), (Kind::Subset, 2, 0)]
+        );
         assert!(hits.iter().all(|h| h.kind != Kind::UnionSubset));
     }
 

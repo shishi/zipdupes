@@ -15,7 +15,7 @@
 | `--min-overlap R` | 左右の包含率の大きい方の下限。0～1、既定 0 |
 | `--min-jaccard R` | 共通数を和集合の件数で割った値の下限。0～1、既定 0 |
 | `--verification MODE` | metadata と既定の on-delete は検索で中央ディレクトリを使用。full は候補の中身も照合。変更時は全モードで再検証 |
-| `--format FORMAT` | text が既定。json は配列、jsonl は 1 行 1 結果、list は見出し付きのタブ区切り一覧 |
+| `--format FORMAT` | text が既定。json は配列、jsonl は 1 行 1 結果、csv（別名 list）は見出し付き CSV |
 | `--modify-from DIR` | 変更を許す入力ルート。複数回指定可。別名 `--delete-from`。未指定のルートにも属するパスは保護 |
 | `--keep POLICY` | first は入力順。smallest と largest は書庫サイズ、oldest と newest は更新日時。保護を優先し、同順位は入力順・パス順 |
 | `--action ACTION` | delete は削除、hardlink は保存先と実体を共有、quarantine は隔離 |
@@ -28,16 +28,26 @@
 
 3 種類の下限はすべて PARTIAL にだけ適用します。変更モードでは action と modify-from が必要です。interactive・auto・plan はいずれか 1 つです。dry-run は実行より優先します。
 
+### 比較する範囲を指定する
+
+```sh
+zipdupes find A B C --modify-from A --modify-from C --action delete --dry-run --format csv
+```
+
+この例では A と C だけを削除候補にします。A 内・C 内・A と C の重複に加え、A と B、C と B も比較します。B 内の重複は調べません。`--cross-only` を加えると、異なる入力にまたがる組だけを調べます。
+
+`--modify-from` は検索だけでも比較範囲を絞ります。指定がなければ全入力を比較します。指定があれば、変更可能な書庫を少なくとも 1 つ含む組だけを調べます。複数書庫による包含では、変更可能な書庫を覆えるかどうかを調べます。保護側の書庫も保存先として使うので、全入力の走査は行います。
+
 ### 一覧を保存する
 
 ```sh
-zipdupes find A B --format list > pairs.tsv
-zipdupes find A B --modify-from A --action delete --dry-run --format list > deletions.tsv
+zipdupes find A B --format csv > pairs.csv
+zipdupes find A B --modify-from A --action delete --dry-run --format csv > deletions.csv
 ```
 
 通常検索では比較した組の分類・判定・書庫 A・書庫 B を出力します。複数の書庫で内容を補う `UNION_SUBSET` では、書庫 B の列にすべての保存先を JSON 配列で表示します。`--dry-run` または `--plan` を指定すると、検証が完了した計画の操作・分類・対象・残す書庫・対象サイズ（バイト）を出力します。対象サイズは実際に空く容量とは異なります。
 
-一覧は UTF-8 です。パス内のバックスラッシュ・タブ・改行・復帰は順に `\\`・`\t`・`\n`・`\r` と表示します。UTF-8 に変換できないバイトは `\xNN`（16 進数）で表します。対象が 0 件でも見出しを出力します。`--stats` の `results` は見出しを除いた行数です。`--interactive` や、実際に変更する `--auto` とは併用できません。警告や計画の説明は標準エラーに出ます。
+一覧は UTF-8（BOM なし）の CSV で、行末は CRLF です。`--format list` も CSV を出力します。カンマや二重引用符を含む列は二重引用符で囲み、列内の二重引用符は重ねます。パス内のバックスラッシュ・タブ・改行・復帰は順に `\\`・`\t`・`\n`・`\r` と表示します。UTF-8 に変換できないバイトは `\xNN`（16 進数）で表します。対象が 0 件でも見出しを出力します。`--stats` の `results` は見出しを除いた行数です。`--interactive` や、実際に変更する `--auto` とは併用できません。警告や計画の説明は標準エラーに出ます。
 
 ### 対話操作
 
