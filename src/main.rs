@@ -254,6 +254,16 @@ fn run() -> Result<()> {
     )?;
     let id = db.0.last_insert_rowid();
     let mut scanned = scan::scan(&db, &roots, input, verify || input.hash_all, verify)?;
+    let allowed = match &cli.cmd {
+        Command::Find(f) => prepare_find(&db, &mut scanned, &roots, f)?,
+        Command::Verify { deep: true, .. } => {
+            let indices = (0..scanned.items.len()).collect();
+            scan::deepen(&db, &mut scanned, &indices)?;
+            Vec::new()
+        }
+        _ => Vec::new(),
+    };
+    check()?;
     db.0.execute(
         "UPDATE scans SET state=? WHERE id=?",
         params![
@@ -268,16 +278,10 @@ fn run() -> Result<()> {
     let (mut candidates, mut results) = (0, 0);
     match cli.cmd {
         Command::Find(f) => {
-            (candidates, results) = find(&db, &mut scanned.items, &roots, &f)?;
+            (candidates, results) = find(&db, &scanned.items, &roots, &f, allowed)?;
         }
         Command::Scan(_) => println!("{} 件を走査しました", scanned.items.len()),
-        Command::Verify { deep, .. } => {
-            if deep {
-                let indices = (0..scanned.items.len()).collect();
-                scan::deepen(&db, &mut scanned.items, &indices)?;
-            }
-            history::verify(&db, &roots, &scanned, false, deep)?
-        }
+        Command::Verify { deep, .. } => history::verify(&db, &roots, &scanned, false, deep)?,
         Command::Baseline { .. } => history::verify(&db, &roots, &scanned, true, false)?,
         _ => unreachable!(),
     }
@@ -291,8 +295,19 @@ fn run() -> Result<()> {
     Ok(())
 }
 
-fn find(db: &Db, items: &mut [Archive], roots: &[PathBuf], f: &Find) -> Result<(u64, u64)> {
-    let change = f.auto || f.interactive || f.plan.is_some() || f.dry_run;
+impl Find {
+    fn needs_plan(&self) -> bool {
+        self.auto || self.interactive || self.plan.is_some() || self.dry_run
+    }
+}
+
+fn prepare_find(
+    db: &Db,
+    scanned: &mut scan::Scan,
+    roots: &[PathBuf],
+    f: &Find,
+) -> Result<Vec<usize>> {
+    let change = f.needs_plan();
     ensure!(
         (0.0..=1.0).contains(&f.filters.min_overlap)
             && (0.0..=1.0).contains(&f.filters.min_jaccard),
@@ -306,7 +321,7 @@ fn find(db: &Db, items: &mut [Archive], roots: &[PathBuf], f: &Find) -> Result<(
         !f.interactive || (io::stdin().is_terminal() && io::stderr().is_terminal()),
         "対話には端末が必要です"
     );
-    let mut action = f.action.unwrap_or(Action::Delete);
+    let action = f.action.unwrap_or(Action::Delete);
     ensure!(
         !change || action != Action::Quarantine || f.quarantine_dir.is_some(),
         "隔離には --quarantine-dir が必要です"
@@ -320,10 +335,6 @@ fn find(db: &Db, items: &mut [Archive], roots: &[PathBuf], f: &Find) -> Result<(
                 .context("--modify-from には入力ルートを指定してください")
         })
         .collect::<Result<_>>()?;
-    let writable: Vec<_> = items
-        .iter()
-        .map(|a| a.roots.iter().all(|i| allowed.contains(i)))
-        .collect();
     let full = f.verification == Verification::Full;
     if full || change {
         let mut indices = HashSet::new();
@@ -332,13 +343,30 @@ fn find(db: &Db, items: &mut [Archive], roots: &[PathBuf], f: &Find) -> Result<(
         all.min_common = 1;
         all.min_overlap = 0.;
         all.min_jaccard = 0.;
-        compare::compare(items, &all, false, |h| {
+        compare::compare(&scanned.items, &all, false, |h| {
             indices.extend([h.a, h.b]);
             indices.extend(h.others);
             check()
         })?;
-        scan::deepen(db, items, &indices)?;
+        scan::deepen(db, scanned, &indices)?;
     }
+    Ok(allowed)
+}
+
+fn find(
+    db: &Db,
+    items: &[Archive],
+    roots: &[PathBuf],
+    f: &Find,
+    allowed: Vec<usize>,
+) -> Result<(u64, u64)> {
+    let full = f.verification == Verification::Full;
+    let change = f.needs_plan();
+    let mut action = f.action.unwrap_or(Action::Delete);
+    let writable: Vec<_> = items
+        .iter()
+        .map(|a| a.roots.iter().all(|i| allowed.contains(i)))
+        .collect();
     let mut planner = planner::Planner::new(
         items,
         &writable,

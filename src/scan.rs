@@ -276,46 +276,47 @@ pub fn scan(
     tx.commit()?;
     Ok(out)
 }
-pub fn deepen(
-    db: &Db,
-    items: &mut [Archive],
-    indices: &std::collections::HashSet<usize>,
-) -> Result<()> {
+pub fn deepen(db: &Db, scan: &mut Scan, indices: &std::collections::HashSet<usize>) -> Result<()> {
     let mut known = HashMap::new();
     let tx = db.0.unchecked_transaction()?;
-    for (i, a) in items.iter_mut().enumerate() {
-        if !indices.contains(&i) || !matches!(&*a.content, Content::Files(_)) {
+    for i in 0..scan.items.len() {
+        if !indices.contains(&i) {
             continue;
         }
         check()?;
+        let a = &mut scan.items[i];
+        if !matches!(&*a.content, Content::Files(_)) {
+            continue;
+        }
         if !a.stamp.reliable() {
             a.content = Arc::new(archive::parse(&a.path, true).unwrap_or_else(failure));
             check()?;
-            continue;
+        } else {
+            let key = a
+                .hash
+                .clone()
+                .unwrap_or_else(|| format!("id:{}", a.stamp.id));
+            let content = known
+                .entry(key)
+                .or_insert_with(|| Arc::new(archive::parse(&a.path, true).unwrap_or_else(failure)))
+                .clone();
+            check()?;
+            let stamp = recheck(a)?;
+            if stamp != a.stamp {
+                ensure!(
+                    *content == archive::parse(&a.path, true)? && os::stamp(&a.path)? == stamp,
+                    "展開中に書庫が変更されました: {}",
+                    a.path.display()
+                );
+                a.stamp = stamp;
+            }
+            a.content = content;
+            db.save(a)?;
         }
-        let key = a
-            .hash
-            .clone()
-            .unwrap_or_else(|| format!("id:{}", a.stamp.id));
-        let content = known
-            .entry(key)
-            .or_insert_with(|| Arc::new(archive::parse(&a.path, true).unwrap_or_else(failure)))
-            .clone();
-        check()?;
-        let stamp = recheck(a)?;
-        if stamp != a.stamp {
-            ensure!(
-                *content == archive::parse(&a.path, true)? && os::stamp(&a.path)? == stamp,
-                "展開中に書庫が変更されました: {}",
-                a.path.display()
-            );
-            a.stamp = stamp;
-        }
-        a.content = content;
         if let Content::Invalid(msg) | Content::Unreadable(msg) = &*a.content {
-            eprintln!("警告: {}: {msg}", a.path.display());
+            let warning = format!("{}: {msg}", a.path.display());
+            scan.warn(warning);
         }
-        db.save(a)?;
     }
     check()?;
     tx.commit()?;

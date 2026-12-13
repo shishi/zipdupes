@@ -75,4 +75,4 @@ find・scan・verify・baseline accept は `--extensionless`（別名 `--detect-
 
 `db stats` の JSON の値は整数です。files は実体数、entries は内部ファイル数です。paths はパス数、path_roots はパスと入力ルートの対応数です。with_hash は全体ハッシュのある実体数、with_strong は強ハッシュのある内部ファイル数です。encrypted と invalid は暗号化・解析失敗の実体数、user_version はスキーマ版です。
 
-`--stats` の paths は今回のパス数、cache_hits はキャッシュを使った実体数、warnings は走査時の警告数です。candidates は絞り込み前の候補ペア数、results は出力件数です。hashes は書庫と展開後ファイルのハッシュ計算回数、expanded は展開した項目数です。hash_bytes は全体ハッシュの読取バイト数、zip_bytes は ZIP 解析と展開の読取バイト数です。verify・scan・baseline accept では比較を行わないため candidates と results は 0 です。
+`--stats` の paths は今回のパス数、cache_hits はキャッシュを使った実体数、warnings は初期走査と展開検証で出た警告の合計です。candidates は絞り込み前の候補ペア数、results は出力件数です。hashes は書庫と展開後ファイルのハッシュ計算回数、expanded は展開した項目数です。hash_bytes は全体ハッシュの読取バイト数、zip_bytes は ZIP 解析と展開の読取バイト数です。verify・scan・baseline accept では比較を行わないため candidates と results は 0 です。
