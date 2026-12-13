@@ -17,7 +17,7 @@
 | `--verification MODE` | metadata と既定の on-delete は検索で中央ディレクトリを使用。full は候補の中身も照合。変更時は全モードで再検証 |
 | `--format FORMAT` | text が既定。json は配列、jsonl は 1 行 1 結果、csv（別名 list）は見出し付き CSV |
 | `--modify-from DIR` | 変更を許す入力ルート。複数回指定可。別名 `--delete-from`。未指定のルートにも属するパスは保護 |
-| `--keep POLICY` | first は入力順。smallest と largest は書庫サイズ、oldest と newest は更新日時。保護を優先し、同順位は入力順・パス順 |
+| `--keep POLICY` | 既定の first は入力順。smallest と largest は書庫サイズ、oldest と newest は更新日時。保護を優先し、同順位は入力順・パス順 |
 | `--action ACTION` | delete は削除、hardlink は保存先と実体を共有、quarantine は隔離 |
 | `--quarantine-dir DIR` | 隔離時に必須。同一ボリュームの既存ディレクトリ。同名があれば停止 |
 | `--allow-equivalent-hardlinks` | 内容一致でも置換を許可。内部名・属性などは保存側のものになる |
@@ -82,7 +82,7 @@ find・scan・verify・baseline accept は `--extensionless`（別名 `--detect-
 
 | フィールド | 型と意味 |
 |---|---|
-| kind | [分類](../README.md#分類と安全性) の文字列 |
+| kind | [分類](usage.md#結果の読み方) の文字列 |
 | left, right | パス文字列。SUBSET の left が含まれる側 |
 | others | UNION_SUBSET の保存先パス配列。先頭は right。他は空配列 |
 | candidate | 真なら CRC とサイズに基づく候補 |
