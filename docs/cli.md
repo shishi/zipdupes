@@ -41,8 +41,8 @@ zipdupes find A B C --modify-from A --modify-from C --action delete --dry-run --
 ### 一覧を保存する
 
 ```sh
-zipdupes find A B --format csv > pairs.csv
-zipdupes find A B --modify-from A --action delete --dry-run --format csv > deletions.csv
+zipdupes find A B --format csv > zipdupes-pairs.csv
+zipdupes find A B --modify-from A --action delete --dry-run --format csv > zipdupes-deletions.csv
 ```
 
 通常検索では比較した組の分類・判定・書庫 A・書庫 B を出力します。複数の書庫で内容を補う `UNION_SUBSET` では、書庫 B の列にすべての保存先を JSON 配列で表示します。`--dry-run` または `--plan` を指定すると、検証が完了した計画の操作・分類・対象・残す書庫・対象サイズ（バイト）を出力します。対象サイズは実際に空く容量とは異なります。
@@ -58,9 +58,9 @@ d で削除、h でリンク、v で隔離を選びます。切り替えても�
 ### 自動化
 
 ```sh
-zipdupes find A B --modify-from A --action hardlink --plan links.json
-zipdupes apply links.json --dry-run
-zipdupes apply links.json
+zipdupes find A B --modify-from A --action hardlink --plan zipdupes-links.json
+zipdupes apply zipdupes-links.json --dry-run
+zipdupes apply zipdupes-links.json
 ```
 
 apply は計画内の変更権限を使用します。自分で保存して管理した計画だけを使ってください。署名機能はありません。保存先が消えた場合や書庫が更新された場合は新しい計画を作ります。

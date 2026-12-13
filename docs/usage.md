@@ -47,6 +47,8 @@ zipdupes find A B --cross-only --verification full --format json
 
 既定の保存先は Linux の `$XDG_DATA_HOME/zipdupes/index.sqlite3`、未設定時は `~/.local/share/zipdupes/index.sqlite3`、Windows の `%LOCALAPPDATA%\zipdupes\index.sqlite3` です。NAS をマウントして使う場合は、共有フォルダーを入力に指定し、DB は実行する端末のローカルディスクに置きます。
 
+索引には入力パスや書庫内のファイル名が残ります。CSV と計画ファイルにもパスが含まれます。公開する作業フォルダーの外に保存し、共有前に内容を確認してください。
+
 ```sh
 zipdupes scan A B --hash-all
 zipdupes baseline accept A B
@@ -62,7 +64,7 @@ zipdupes db prune
 NAS 上で直接実行する場合は、実行ファイルを置いたディレクトリに移動します。以下は Linux のシェルで `incoming` だけを削除対象にし、`library` を保護する例です。索引は同じディレクトリに保存し、次回も同じ `--db` を指定して再利用します。
 
 ```sh
-./zipdupes find incoming library --modify-from incoming --action delete --dry-run --db ./zipdupes.sqlite3 --format csv --stats > "deletions-$(date +%Y%m%d-%H%M%S).csv"
+./zipdupes find incoming library --modify-from incoming --action delete --dry-run --db ./zipdupes.sqlite3 --format csv --stats > "zipdupes-deletions-$(date +%Y%m%d-%H%M%S).csv"
 ```
 
 ## 制限とトラブルシューティング

@@ -1,3 +1,5 @@
-/target/
-/dist/
-__pycache__/
+zipdupes.sqlite3
+zipdupes.sqlite3.lock
+zipdupes.sqlite3-*
+zipdupes-*.csv
+zipdupes-links.json

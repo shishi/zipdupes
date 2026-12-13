@@ -16,10 +16,10 @@ zipdupes A B
 
 ### A だけを削除対象にして予行する
 
-削除候補と残す書庫の一覧を `deletions.csv` に保存します。既存の同名ファイルは上書きされます。
+削除候補と残す書庫の一覧を `zipdupes-deletions.csv` に保存します。既存の同名ファイルは上書きされます。
 
 ```sh
-zipdupes find A B --modify-from A --action delete --dry-run --format csv --stats > deletions.csv
+zipdupes find A B --modify-from A --action delete --dry-run --format csv --stats > zipdupes-deletions.csv
 ```
 
 A 内と A・B 間を比較します。B は保護され、B 内だけの重複は調べません。索引は更新されます。警告と集計は端末に表示されます。
