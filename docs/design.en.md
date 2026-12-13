@@ -1,0 +1,58 @@
+# Design and guarantees
+
+[日本語](design.md)
+
+## Scanning and comparison
+
+`main` selects the command and the order of operations. `scan` normalizes the input roots and records every root that contains each path, including nested roots. `os` groups paths that refer to the same underlying file. It uses the device and inode on Linux and the volume and file ID on Windows. The scan skips symbolic links and reparse points. If zipdupes cannot read an archive, it issues a warning and skips that archive.
+
+By default, zipdupes computes whole-file hashes for files that share a size with another file. With `--modify-from`, it considers only size groups that contain an archive it can modify. With `--hash-all`, it hashes every file. The `archive` module computes BLAKE3 hashes in 64 KiB chunks and shares parse results across files with the same hash.
+
+To support ZIP64 and duplicate entry names, the parser reads the central directory in order. If the entry count or length disagrees with the end record, zipdupes leaves the archive unchanged. The same rule applies to directory entries with data and entries with conflicting type information. Regular files count even when they contain 0 bytes. A nested ZIP counts as one file. Encrypted archives qualify only for whole-file matches.
+
+For each combination of CRC32 and uncompressed size, `compare` lists the archive IDs and counts occurrences in each archive. For each candidate pair, it sums the smaller count for each key to get the number of shared entries. In set mode, each key present in an archive counts once. If the shared count equals both totals, the archives have the same contents. If it equals only one total, the other archive contains that archive's contents. When checking containment across multiple archives, zipdupes uses one path per underlying file. It does not search for the smallest combination of archives.
+
+Let E be the total number of entries, d the number of archives containing a given key, and k the number of distinct keys in an archive. Building the index takes O(E) time on average. Only archives that zipdupes can modify start comparisons. Protected archives remain in the index as potential matches. If m of the d archives can start comparisons, the key yields at most m(d−m) + m(m−1)/2 candidate pairs. Without a restriction, m = d.
+
+For each archive, zipdupes uses a tree-based set to deduplicate potential matches. The work per pair is proportional to the sum of the two k values. The index retains even the most frequent keys. A normal search keeps the parse results, the index, and the current archive's potential matches in memory. It streams results as it finds them. If every archive contains the same cover image, output grows quadratically. Checking containment across multiple archives also requires memory for the list of archives to keep.
+
+Candidate searches do not decompress entries. Full verification checks the size, CRC32, and BLAKE3 hash as it decompresses each entry. It never needs to store the entire decompressed file in memory or in a temporary file. Each archive can contain up to 1 million entries with a combined name length of up to 64 MiB. Full verification limits uncompressed data to 4 GiB per file and 8 GiB per archive. The index as a whole has no fixed memory limit. The concurrency setting limits how many archives zipdupes reads at once.
+
+## Index and history
+
+The `db` module tracks the SQLite schema version in `user_version`. Initialization upgrades version 0 to version 1 in a single transaction. The module rejects unknown versions. An exclusive lock on a file next to the database serializes access. If another process holds the lock, zipdupes stops. Writes use write-ahead logging (WAL). Keep the database on local storage because network storage may not guarantee locking.
+
+| Tables | Data |
+|---|---|
+| paths, path_roots | OS-specific path, file identity, last check time, and input roots where the scan found the path |
+| files, file_hashes | File size, modification time, change time, and any whole-file hash already computed |
+| contents, content_invalid | Parse status and errors |
+| entries, entry_strong | Sequence number, display name, CRC32, uncompressed size, and any strong hash already computed for each regular file |
+| scans | Scan start time, scope, and completion status |
+| baselines | Approved hash for each path |
+| verifications, verification_errors | Verification time, result, and errors |
+| operations, destinations, pending_links | Operation time, target, file identity, status, destinations, and temporary link names |
+
+At the start of a scan, zipdupes records `started` in `scans`. Once the scan and any required decompression checks finish, it records `partial` if there were warnings or `complete` otherwise. If the scan or a decompression check fails or stops early, the status remains `started`. Saving the plan and running file operations have no effect on the scan status, even if those steps fail.
+
+zipdupes reuses a previous result when the file ID, size, modification time, and change time all match. It rereads the file if a rename or a new link changes the change time. If zipdupes cannot obtain a file ID, it rereads the archive on every scan. It excludes that archive from changes, combined containment checks, and baseline registration. Normal searches leave verification baselines unchanged. The `verify` command reads the current file data and compares it with the recorded baseline. The `prune` command preserves baselines and operation history.
+
+On Linux, an SMB client may assign a new inode number to the same path. In that case, zipdupes checks the path and rereads the archive only if the device remains the same and the link count stays at 1. The size, modification time, change time, and allocated space must also match. If a previous whole-file hash exists, zipdupes checks it. Otherwise, it compares the entry list at the previous verification level. A candidate match alone never authorizes deletion.
+
+When checking a saved plan before execution, zipdupes checks both the files to change and the files to keep. If an inode number has changed, it compares the file's whole-file hash with the hash in the plan. It cancels the operation if attributes change during verification or if the inode number changes after the preflight check.
+
+## File operations and recovery
+
+For archives with identical contents, `planner` directs each edge toward the archive with higher retention priority. For strict containment, the edge points from the smaller collection of entries to the larger one. Protected archives have no outgoing edges. These rules prevent cycles, so following the edges leads to the final archive to keep. The planner passes the plan to `execute` after comparing all candidates. In interactive mode, every occurrence of a path shares the same selection.
+
+The `execute` module checks the entire plan for duplicate targets, violations of input root restrictions, and overlap between targets and destinations. It rejects plans with any of these conflicts. Immediately before each operation, it rechecks the path, file identity, change metadata, whole-file hash, and contents. Discarding unique content in a partial match requires separate confirmation for each affected file. Saving a plan does not preserve that approval.
+
+On Linux, zipdupes checks the owner, group, mode, and extended attributes. On Windows, it checks the owner, DACL, and named streams. Hard links require both files to reside on the same volume. To replace a target, zipdupes creates a temporary link in the target directory and verifies that the link points to the same file as the destination. It then replaces the target with `rename`. If replacement fails, zipdupes never falls back to deletion. To quarantine a file, zipdupes creates a hard link without overwriting any existing file. It verifies the file identity before removing the original name.
+
+zipdupes records each planned operation in the database before changing files. A subsequent transaction records completion. At the next startup, `history` checks file identities for unfinished operations and records the outcomes without repeating the operations. It removes a leftover temporary link only if the location, name, and file identity match and the destination still refers to that file. If the state is unclear, inspect both the target and the destination.
+
+Each replacement relies on the operating system's atomic rename. zipdupes cannot prevent another process from writing to a file immediately after verification. It cannot guarantee atomicity across multiple operations or across the file system and the database. An interruption during quarantine may leave both names in place. Space estimates count logical size and allocated space only when a file loses its last link. Compression, shared blocks, and snapshots may cause actual free space to differ.
+
+## License
+
+The MIT license allows redistribution and modification and keeps the terms for distributing a single binary straightforward. Each dependency retains its own license.

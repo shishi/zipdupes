@@ -1,0 +1,80 @@
+# Using zipdupes
+
+[日本語](usage.md)
+
+## Installation
+
+Verify the SHA-256 checksum before placing the executable in a directory on your PATH.
+
+- On Linux x86_64 or ARM64, choose the statically linked glibc build for your CPU. Rename it to `zipdupes` and give it execute permission.
+- On Windows x86_64, rename the Windows executable to `zipdupes.exe`.
+
+To build from source, install stable Rust and a C compiler, then run `cargo build --release --locked`. For distribution, follow the [release instructions](release.md#release-instructions).
+
+In Windows PowerShell, try this search.
+
+```powershell
+zipdupes.exe find A B --format json
+```
+
+## Reading the results
+
+By default, zipdupes finds matches using each entry’s CRC32 and uncompressed size. It ignores file names, entry order and compression ratios, but counts repeated entries. Different files can share both a CRC32 value and a size. **Never delete an archive based on a candidate match alone.**
+
+This example compares A against B only. It decompresses candidate entries to verify their contents.
+
+```sh
+zipdupes find A B --cross-only --verification full --format json
+```
+
+| Result | Meaning |
+|---|---|
+| `IDENTICAL` | Both archives have the same whole-file BLAKE3 hash. |
+| `EQUIVALENT` | The entries match in content and, by default, in the number of occurrences. |
+| `SUBSET` | The archive on the right contains every entry in the archive on the left. |
+| `UNION_SUBSET` | Several archives together cover all entries in the target. |
+| `PARTIAL` | The archives share some entries and each has unique entries. |
+| `DISJOINT` | The archives share no entries. This result appears only for a two-archive comparison. |
+| `HARDLINKED` | Different paths point to the same file. |
+
+## Before deleting or replacing files
+
+Deletion bypasses the trash. Back up your archives and stop other programs that might change them. In the [dry-run CSV](cli.en.md#save-a-csv-report), check both the target (`対象`) and the archive to keep (`残す書庫`). Shell redirection with `>` overwrites an existing output file.
+
+Before making changes, zipdupes rechecks the identity, metadata and hash of both the target and the final copy to keep. When comparing contents, it verifies CRC and BLAKE3 values as it decompresses each entry. For a subset match, only the archive whose contents the other archive covers qualifies for deletion. zipdupes never acts automatically on partial matches or matches that require several archives to cover one target.
+
+Hard links share data and attributes. Editing either path affects both. If you allow links between equivalent archives, the target also takes on the other archive’s internal names, layout and compression method. Even the protected file’s link count and change time will change.
+
+## Index and integrity checks
+
+On Linux, zipdupes stores the index at `$XDG_DATA_HOME/zipdupes/index.sqlite3` or, if that variable is unset, `~/.local/share/zipdupes/index.sqlite3`. On Windows it uses `%LOCALAPPDATA%\zipdupes\index.sqlite3`. When scanning a mounted NAS share, keep the database on a local disk of the machine running zipdupes.
+
+The index records input paths and names inside archives. CSV files and saved plans also contain paths. Keep these files outside directories you publish and review them before sharing.
+
+```sh
+zipdupes scan A B --hash-all
+zipdupes baseline accept A B
+zipdupes verify A B --deep
+zipdupes db stats
+zipdupes db prune
+```
+
+Check that your archives are healthy before you run `baseline accept`. A scan leaves the baseline unchanged. Use `verify` to detect differences and repeat `baseline accept` only when you intend to accept a new baseline.
+
+## Preview deletions on a NAS
+
+To run zipdupes directly on a NAS, change to the directory containing the executable. This Linux shell example limits deletion candidates to `incoming` and protects `library`. It keeps the index in the current directory. Reuse the same `--db` path on later runs.
+
+```sh
+./zipdupes find incoming library --modify-from incoming --action delete --dry-run --db ./zipdupes.sqlite3 --format csv --stats > "zipdupes-deletions-$(date +%Y%m%d-%H%M%S).csv"
+```
+
+## Limitations and troubleshooting
+
+- zipdupes supports ZIP64, Stored and Deflate. Check warnings for split archives, special entries and unsupported compression methods. Only whole-file matches count for encrypted archives. zipdupes leaves empty archives out of automatic changes.
+- If a file is unreadable, check permissions and scan again. If the database is busy, wait for the other process to finish.
+- On Linux SMB shares, zipdupes rechecks single-link archives when only the inode number changes. Rereading takes extra time. The warning `走査中に変更されました` means a file changed during the scan and zipdupes excluded it from comparison. Check `paths` and `warnings` in `--stats`. Postpone deletion or replacement if the scan found fewer paths than expected.
+- If replacement fails, check the file system, permissions, ownership and extended attributes. Quarantine requires an existing directory on the same volume.
+- A common cover image in every archive can make the number of results grow quadratically. Check free disk space before saving the output.
+
+[Commands and output](cli.en.md) · [Design and guarantees](design.en.md) · [README](../README.en.md)

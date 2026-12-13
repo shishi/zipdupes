@@ -1,5 +1,7 @@
 # zipdupes 利用ガイド
 
+[English](usage.en.md)
+
 ## インストール
 
 配布ファイルの SHA-256 を照合し、次の名前で PATH の通った場所に配置します。

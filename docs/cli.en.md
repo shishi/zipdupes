@@ -1,0 +1,109 @@
+# Command reference
+
+[日本語](cli.md)
+
+## Search and modification
+
+`zipdupes [find] A [B ...]` scans the input directories recursively. If a directory has the same name as a command, specify `find` explicitly. Put options after the command name. Flags are off by default.
+
+| Option | Description |
+|---|---|
+| `--cross-only` | Report only pairs that span different input roots. |
+| `--include-hardlinks` | Show different paths to the same file as `HARDLINKED`. |
+| `--ignore-multiplicity` | Count identical content once during searches. Safety checks for changes still count every occurrence. |
+| `--union-coverage` | Check whether multiple distinct archives together cover all entries in another archive. |
+| `--no-partial` | Hide partial matches. |
+| `--min-common N` | Minimum number of common entries. Defaults to 1. |
+| `--min-overlap R` | Minimum value for the larger of the two coverage ratios. Accepts 0 to 1. Defaults to 0. |
+| `--min-jaccard R` | Minimum ratio of the number of common entries to the number of entries in the union. Accepts 0 to 1. Defaults to 0. |
+| `--verification MODE` | Both `metadata` and the default `on-delete` use the ZIP central directory for searches. `full` also compares candidate contents. All modes recheck archives before making changes. |
+| `--format FORMAT` | Defaults to `text`. Use `json` for an array, `jsonl` for one result per line, or `csv` (alias `list`) for CSV with a header. |
+| `--modify-from DIR` | Allow changes under this input root. Repeat for additional roots. You can also use `--delete-from`. Paths that also belong to a root you did not specify remain protected. |
+| `--keep POLICY` | The default, `first`, uses input order. `smallest` and `largest` use archive size. `oldest` and `newest` use modification time. Protected archives take priority. Input order breaks ties, followed by path order. |
+| `--action ACTION` | `delete` removes the target. `hardlink` replaces it with a hard link to the archive you keep. `quarantine` moves it to quarantine. |
+| `--quarantine-dir DIR` | Required for quarantine. Specify an existing directory on the same volume. A name conflict stops the operation. |
+| `--allow-equivalent-hardlinks` | Allow hard link replacement when only the contents match. The archive you keep determines entry names, attributes, and other metadata. |
+| `--interactive` | Select and confirm changes in the terminal. |
+| `--auto` | Process all candidates that meet the protection and retention rules. |
+| `--dry-run` | Preview the plan and verification results without changing archives. The index still updates. |
+| `--plan PATH` | Save the plan to a new file. The file must not already exist. |
+
+All three minimum thresholds apply only to `PARTIAL`. Changes require both `--action` and `--modify-from`. You can use at most one of `--interactive`, `--auto`, and `--plan`. `--dry-run` takes precedence over execution.
+
+### Choose which archives to compare
+
+```sh
+zipdupes find A B C --modify-from A --modify-from C --action delete --dry-run --format csv
+```
+
+Only archives in A and C qualify for deletion. The search compares archives within A, within C, and across A and C. It also compares A with B and C with B, but skips pairs within B. Add `--cross-only` to compare only pairs that span different inputs.
+
+`--modify-from` also limits comparisons in a search without changes. By default, zipdupes compares all inputs. With this option, each pair must include at least one archive that zipdupes can modify. For union coverage, zipdupes checks whether other archives together cover an archive it can modify. It scans all inputs because protected archives can also supply the contents you keep.
+
+### Save a CSV report
+
+```sh
+zipdupes find A B --format csv > zipdupes-pairs.csv
+zipdupes find A B --modify-from A --action delete --dry-run --format csv > zipdupes-deletions.csv
+```
+
+A regular search lists the match type, verdict, archive A, and archive B for each pair. For `UNION_SUBSET`, the archive B column contains a JSON array of all archives to keep. With `--dry-run` or `--plan`, the report lists only verified operations. Each row gives the action, match type, target, archives to keep, and target size in bytes. The target size can differ from the space you reclaim.
+
+The CSV file uses UTF-8 without a byte order mark and CRLF line endings. `--format list` also produces CSV. Fields that contain commas or double quotes appear in double quotes. Each double quote inside a field appears twice. In paths, zipdupes displays backslashes, tabs, line feeds, and carriage returns as `\\`, `\t`, `\n`, and `\r`, respectively. It represents invalid UTF-8 bytes as `\xNN` in hexadecimal.
+
+The header appears even when there are no results. The `results` count in `--stats` excludes the header. CSV output is incompatible with `--interactive` and with `--auto` when it makes changes. Warnings and plan details go to standard error.
+
+### Interactive controls
+
+Use the arrow keys, `PageUp`, and `PageDown` to navigate, including to collapsed group headings. Scroll horizontally with `[` and `]`. Press `Tab` to expand or collapse a group and `s` to sort. Press `/` to search, `n` for the next match, and `N` for the previous match. All safe candidates start selected. Press `Space` to toggle one selection or `a` to toggle all safe candidates.
+
+Press `d` to delete, `h` to create hard links, or `v` to quarantine. Switching actions never adds candidates outside the original plan. Press `Enter` to review the changes, then `y` or `Enter` to confirm. Press `Esc` to go back or `q` in the list to cancel. For partial matches, review the list of unique files and type `DELETE` for each archive.
+
+### Automation
+
+```sh
+zipdupes find A B --modify-from A --action hardlink --plan zipdupes-links.json
+zipdupes apply zipdupes-links.json --dry-run
+zipdupes apply zipdupes-links.json
+```
+
+`apply` uses the permissions in the plan to make changes. Use only plans you saved and control. zipdupes does not sign plans. Create a new plan if an archive you intend to keep disappears or if an archive changes.
+
+## Indexing and verification
+
+- `scan A [B ...]` saves the latest scan results.
+- `baseline accept A [B ...]` records a whole-file hash for every valid archive it can currently read. It retains baselines for missing archives.
+- `verify A [B ...]` rereads each archive in full. Add `--deep` to check entry CRCs as well. `UNCHANGED` means the whole-file hash matches, `MODIFIED` indicates a change, and `MISSING` means the archive is gone. `NEW` means the archive has no baseline. `CORRUPTED` indicates a parsing or integrity error. Unsupported formats also cause parsing errors. `UNVERIFIED` means verification could not complete. Without `--deep`, `UNCHANGED` does not guarantee the integrity of individual entries.
+- `db stats` reports counts of distinct files, paths, entries, and other statistics in JSON. `db prune` removes paths it confirms are missing and file records with no remaining references. It returns the number of rows it removed.
+
+With `find`, `scan`, `verify`, and `baseline accept`, use `--extensionless` (alias `--detect-extensionless`) to include ZIP files without extensions. `--hash-all` computes whole-file hashes for all archives. `--rehash` bypasses the cache. Both `verify` and `baseline accept` always recompute all whole-file hashes.
+
+Use `--db PATH` to specify the local index. For `find` and `apply`, `--no-db` keeps the index in memory only. This leaves no history or recovery data after an interruption.
+
+`--threads N` accepts a positive integer. The default is the number of available CPUs or 8, whichever is smaller. After the scan, `--stats` writes `STATS` followed by JSON statistics to standard error. Use `-h` or `--help` for help and `-V` or `--version` for the version.
+
+## Data formats
+
+Each JSON search result contains the fields below. Paths are for display only. zipdupes replaces characters it cannot convert. Do not use these paths as input to deletion scripts.
+
+| Field | Type and meaning |
+|---|---|
+| `kind` | A string that identifies the [match type](usage.en.md#reading-the-results). |
+| `left`, `right` | Path strings. For `SUBSET`, `right` contains all entries in `left`. |
+| `others` | For `UNION_SUBSET`, an array of paths to the archives to keep, starting with `right`. Otherwise, an empty array. |
+| `candidate` | A boolean. A value of `true` indicates a candidate match based on CRC and size. |
+| `metrics` | `left`, `right`, `common`, `left_only`, and `right_only` are entry counts. `common_bytes`, `left_bytes`, and `right_bytes` count uncompressed bytes in common entries, entries unique to the left, and entries unique to the right, respectively. `left_ratio`, `right_ratio`, and `jaccard` range from 0 to 1. |
+
+In a JSON plan, `version` is 1. `roots` is an array of paths. `allowed` is an array of zero-based indices into `roots` that identify where changes are allowed. `action` names the action, and `allow_equivalent` is a boolean. `quarantine` holds the quarantine path or `null`.
+
+`operations` is an array of objects with `kind`, `target`, and `keepers` fields. Both `target` and each element of `keepers` contain `path`, `hash`, and `stamp`. The `hash` field holds a hexadecimal BLAKE3 string. The `stamp` object contains a string `id` and the integers `size`, `modified`, `changed`, `links`, and `allocated`. Plans store paths as integer arrays of raw bytes on Linux and UTF-16LE bytes on Windows.
+
+Search results and CSV reports go to standard output. Progress updates, warnings, plan details, and diagnostics go to standard error. The exit code is 0 on success, 1 for an execution error, 2 for an argument parsing error, and 130 when zipdupes detects an interrupt. A completed verification returns 0 even if it reports `MODIFIED`. Check the results and warnings in automated workflows.
+
+## Reading the statistics
+
+All values in the JSON output of `db stats` are integers. `files` counts distinct files and `entries` counts files inside archives. `paths` counts paths and `path_roots` counts associations between paths and input roots. `with_hash` counts distinct files with a whole-file hash. `with_strong` counts entries with a strong hash. `encrypted` counts distinct encrypted files and `invalid` counts distinct files that zipdupes could not parse. `user_version` is the schema version.
+
+In the output of `--stats`, `paths` counts paths in the current scan. `cache_hits` counts distinct files for which zipdupes used the cache. `warnings` counts warnings during the initial scan and verification of decompressed contents. `candidates` counts candidate pairs before filtering, and `results` counts output records.
+
+`hashes` counts hash calculations for archives and decompressed files. `expanded` counts entries that zipdupes decompressed. `hash_bytes` counts bytes read to compute whole-file hashes. `zip_bytes` counts bytes read to parse and decompress ZIP files. For `verify`, `scan`, and `baseline accept`, both `candidates` and `results` are 0 because these commands skip comparisons.

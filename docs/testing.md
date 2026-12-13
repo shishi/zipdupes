@@ -1,5 +1,7 @@
 # 検証手順
 
+[English](testing.en.md)
+
 Rust stable と Python 3.10 以降を使います。単体試験と統合試験の入力は一時ディレクトリで生成します。実データは指定しません。
 
 ```sh
@@ -25,7 +27,13 @@ Windows では最後の 2 行の python3 を python に、実行ファイルを 
 | verify.py | しきい値・並列度・DB 有無と計画の一致・同サイズ変更・改名・同名隔離拒否。Linux ではロック・権限・リンク・非 UTF-8 も確認 |
 | scale_sparse | 10 万書庫の合成メタデータから内容一致の 5 万組を検出 |
 
-ZIP の生成には Python の zipfile と Rust の ZipWriter を使います。対話試験では一時ディレクトリ A と B に同じ ZIP を置き、A だけ変更可能にして interactive で起動します。保護・保存先と選択件数を確認し、Esc の後に入力とカーソルが元に戻るか確かめます。再起動して Enter と y を押し、A だけが変わることを確認します。
+ZIP の生成には Python の zipfile と Rust の ZipWriter を使います。対話試験では次の手順で削除と中止を確認します。
+
+1. 一時ディレクトリ内に A と B を作り、同じテスト用 ZIP を 1 つずつコピーします。
+2. A と B の親ディレクトリで `zipdupes find A B --modify-from A --action delete --interactive` を実行します。
+3. B が保護され、A の 1 件だけが削除対象に選ばれていることを確認します。
+4. Esc で中止し、端末の入力とカーソルが元に戻ることを確認します。
+5. 同じコマンドを再実行し、Enter の後に y を押します。A のコピーだけが削除され、B のコピーが残ることを確認します。
 
 ## 1 万書庫の測定
 

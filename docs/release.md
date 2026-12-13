@@ -1,5 +1,7 @@
 # 配布手順
 
+[English](#release-instructions)
+
 zipdupes 本体は MIT ライセンスです。配布時は実行ファイルと同梱物をディレクトリごと渡します。LICENSE・CHANGELOG.md・licenses・SHA256SUMS とこの手順を含めてください。依存ライブラリにはそれぞれのライセンスが適用されます。
 
 ## ビルドと検査
@@ -39,3 +41,47 @@ CARGO_NET_OFFLINE=true python3 tools/build.py x86_64-unknown-linux-gnu
 ```
 
 生成先は `target/<ターゲット名>/release/zipdupes` です。
+
+## Release instructions
+
+[日本語](#配布手順)
+
+zipdupes uses the MIT license. Distribute the entire directory, including the executable, LICENSE, CHANGELOG.md, licenses, SHA256SUMS and these instructions. Each dependency retains its own license.
+
+### Build and test
+
+Install stable Rust with rust-docs, a C compiler and Python 3.10 or later. Linux builds need glibc headers and static libraries. Use Visual Studio Build Tools for Windows MSVC builds. Windows GNU builds need MinGW-w64 and the static pthread library.
+
+Follow `docs/testing.en.md` in the repository. Check dependencies with `cargo audit` and `cargo deny list`. The CI workflow in `.github/workflows/check.yml` targets Linux x86_64, Linux ARM64 and Windows x86_64 (MSVC). These commands build and test the Linux x86_64 executable.
+
+```sh
+python3 tools/build.py x86_64-unknown-linux-gnu
+python3 tools/safety.py target/x86_64-unknown-linux-gnu/release/zipdupes
+python3 tools/verify.py target/x86_64-unknown-linux-gnu/release/zipdupes
+```
+
+The build script remaps paths to your home, Cargo home and working directory. It stops if the executable still contains any of the original paths. On Linux, use readelf to check that the executable has no INTERP or NEEDED entries. On Windows, inspect the DLL list with objdump. Stop distribution if the executable requires any DLL outside the standard Windows installation.
+
+### Package the release
+
+The Linux executable links the GNU C Library (glibc) statically. In a dedicated `glibc` directory, place the matching source archive, patches, copyright notices and GNU LGPL 2.1 text (COPYING.LIB). CI downloads the Ubuntu source package that matches the installed libc6-dev version.
+
+```sh
+python3 tools/package.py x86_64-unknown-linux-gnu target/x86_64-unknown-linux-gnu/release/zipdupes dist glibc
+```
+
+Choose a new output directory. For Windows MSVC, omit the final glibc argument. For Windows GNU, replace it with the directory containing the MinGW-w64 and winpthreads licenses. Unpack the release in a new location, run `sha256sum -c SHA256SUMS` there and check that the executable starts. Publish only builds that pass their runtime tests.
+
+### Relink on Linux
+
+Ship the glibc files and source.tar.gz with the Linux executable. The archive contains the zipdupes source code, Cargo.lock, dependency crates and the build script. You may modify glibc and reverse engineer the executable to debug those changes.
+
+Configure your C compiler and linker to use the headers and static libraries from your modified glibc. Run the following commands on Linux on the target CPU. For ARM64, substitute `aarch64-unknown-linux-gnu` for the target name.
+
+```sh
+tar xzf source.tar.gz
+cd zipdupes
+CARGO_NET_OFFLINE=true python3 tools/build.py x86_64-unknown-linux-gnu
+```
+
+Find the executable at `target/<target>/release/zipdupes`.
