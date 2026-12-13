@@ -41,7 +41,7 @@ zipdupes find A B --cross-only --verification full --format json
 
 Deletion bypasses the trash. Back up your archives and stop other programs that might change them. In the [dry-run CSV](cli.en.md#save-a-csv-report), check both the target (`対象`) and the archive to keep (`残す書庫`). Shell redirection with `>` overwrites an existing output file.
 
-Before making changes, zipdupes rechecks the identity, metadata and hash of both the target and the final copy to keep. When comparing contents, it verifies CRC and BLAKE3 values as it decompresses each entry. For a subset match, only the archive whose contents the other archive covers qualifies for deletion. zipdupes never acts automatically on partial matches or matches that require several archives to cover one target.
+Before each change, zipdupes rereads both archives and checks their identities, metadata and whole-file BLAKE3 hashes. For an exact match it skips a second decompression. For equivalent archives and subsets, it verifies CRC and BLAKE3 values as it decompresses entries. Within one run it reuses verified entry data for an archive to keep only after its whole-file hash matches again. For a subset match, only the archive whose contents the other archive covers qualifies for deletion. zipdupes never acts automatically on partial matches or matches that require several archives to cover one target.
 
 Hard links share data and attributes. Editing either path affects both. If you allow links between equivalent archives, the target also takes on the other archive’s internal names, layout and compression method. Even the protected file’s link count and change time will change.
 

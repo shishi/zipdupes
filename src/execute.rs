@@ -23,13 +23,14 @@ struct Snapshot {
     hash: String,
 }
 impl Snapshot {
-    fn new(a: &Archive) -> Result<Self> {
+    fn new<'a>(a: &'a Archive, hashes: &mut HashMap<&'a Stamp, String>) -> Result<Self> {
         let stamp = recheck(a)?;
-        let hash = match &a.hash {
+        let hash = match a.hash.as_ref().or_else(|| hashes.get(&a.stamp)) {
             Some(h) => h.clone(),
             None => {
                 let hash = archive::hash(&a.path)?;
                 ensure!(os::stamp(&a.path)? == stamp, "走査後に変更されました");
+                hashes.insert(&a.stamp, hash.clone());
                 hash
             }
         };
@@ -95,13 +96,18 @@ impl Snapshot {
         }
         Ok(p)
     }
-    fn read(&self, updates: &HashMap<String, Stamp>) -> Result<Content> {
+    fn check_hash(&self, updates: &HashMap<String, Stamp>) -> Result<PathBuf> {
         let p = self.validate(updates)?;
         ensure!(
             archive::hash(&p)? == self.hash,
             "書庫が変更されました: {}",
             p.display()
         );
+        self.validate(updates)?;
+        Ok(p)
+    }
+    fn read(&self, updates: &HashMap<String, Stamp>) -> Result<Content> {
+        let p = self.check_hash(updates)?;
         let content = archive::parse(&p, true)?;
         ensure!(
             matches!(&content, Content::Encrypted)
@@ -168,15 +174,16 @@ impl Plan {
         allow_equivalent: bool,
         quarantine: Option<&Path>,
     ) -> Result<Self> {
+        let mut hashes = HashMap::new();
         let operations = choices
             .iter()
             .map(|c| {
                 Ok(Operation {
-                    target: Snapshot::new(&items[c.target])?,
+                    target: Snapshot::new(&items[c.target], &mut hashes)?,
                     keepers: c
                         .keepers
                         .iter()
-                        .map(|&i| Snapshot::new(&items[i]))
+                        .map(|&i| Snapshot::new(&items[i], &mut hashes))
                         .collect::<Result<_>>()?,
                     kind: c.kind,
                 })
@@ -487,6 +494,17 @@ impl Plan {
                 eprintln!("内部名・構造・圧縮・属性は保存側に置き換わります。")
             }
         }
+        let mut keepers = HashMap::new();
+        for op in &self.operations {
+            if op.kind != Kind::Identical {
+                for keeper in &op.keepers {
+                    keepers
+                        .entry(keeper.hash.as_str())
+                        .or_insert_with(KeeperCheck::default)
+                        .remaining += 1;
+                }
+            }
+        }
         eprintln!("{}", self.summary()?);
         for op in &self.operations {
             check()?;
@@ -512,7 +530,7 @@ impl Plan {
             if self.action == Action::Hardlink {
                 os::compatible(&p, &k)?;
             }
-            if !verify(op, &updates, dry)? || dry {
+            if !verify(op, &updates, dry, &mut keepers)? || dry {
                 continue;
             }
             let tmp = if self.action == Action::Hardlink {
@@ -635,24 +653,52 @@ impl Plan {
         Ok(())
     }
 }
-fn verify(op: &Operation, updates: &HashMap<String, Stamp>, dry: bool) -> Result<bool> {
+#[derive(Default)]
+struct KeeperCheck {
+    remaining: usize,
+    entries: Option<Vec<(String, u64)>>,
+}
+
+fn verify(
+    op: &Operation,
+    updates: &HashMap<String, Stamp>,
+    dry: bool,
+    keepers: &mut HashMap<&str, KeeperCheck>,
+) -> Result<bool> {
+    if op.kind == Kind::Identical {
+        let keeper = &op.keepers[0];
+        ensure!(keeper.hash == op.target.hash, "バイナリが一致しません");
+        op.target.check_hash(updates)?;
+        keeper.check_hash(updates)?;
+        return Ok(true);
+    }
+
     let source = op.target.read(updates)?;
     let mut seen = HashSet::new();
     let mut pool = HashMap::new();
     for k in &op.keepers {
         ensure!(seen.insert(&k.stamp.id), "同じ実体を複数回指定できません");
-        let content = k.read(updates)?;
-        if op.kind == Kind::Identical {
-            ensure!(k.hash == op.target.hash, "バイナリが一致しません");
-            return Ok(true);
-        }
-        let Content::Files(entries) = content else {
-            bail!("暗号化書庫を内容比較できません")
+        let cache = keepers
+            .get_mut(k.hash.as_str())
+            .context("保存先の検証情報がありません")?;
+        cache.remaining -= 1;
+        let entries = if let Some(entries) = cache.entries.take() {
+            k.check_hash(updates)?;
+            entries
+        } else {
+            let Content::Files(entries) = k.read(updates)? else {
+                bail!("暗号化書庫を内容比較できません")
+            };
+            entries
+                .into_iter()
+                .map(|e| Ok((e.strong.context("検証できないエントリです")?, e.size)))
+                .collect::<Result<Vec<_>>>()?
         };
-        for e in entries {
-            *pool
-                .entry((e.strong.context("検証できないエントリです")?, e.size))
-                .or_insert(0usize) += 1
+        if cache.remaining > 0 {
+            cache.entries = Some(entries.clone());
+        }
+        for key in entries {
+            *pool.entry(key).or_insert(0usize) += 1;
         }
     }
     let Content::Files(entries) = source else {

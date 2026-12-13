@@ -438,3 +438,69 @@ fn quarantine_rejects_another_volume_before_writing() {
         assert_eq!(count, 0);
     }
 }
+
+fn preview_stats(dir: &Path) -> serde_json::Value {
+    let args = [
+        "find",
+        ".",
+        "--action",
+        "delete",
+        "--modify-from",
+        ".",
+        "--dry-run",
+        "--format",
+        "csv",
+        "--db",
+        "state.db",
+        "--stats",
+    ];
+    run_success(dir, &args);
+    let (csv, log) = run_success(dir, &args);
+    assert_eq!(csv.lines().count(), 3);
+    serde_json::from_str(log.lines().find_map(|l| l.strip_prefix("STATS ")).unwrap()).unwrap()
+}
+
+#[test]
+fn exact_copies_share_one_integrity_check_but_rehash_both_paths_per_operation() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path();
+    let a = dir.join("a.zip");
+    zip(&a, &[("file", "same data")]);
+    for name in ["b.zip", "c.zip"] {
+        fs::copy(&a, dir.join(name)).unwrap();
+    }
+    let stats = preview_stats(dir);
+    assert_eq!(stats["expanded"], 1);
+    assert_eq!(stats["hash_bytes"], 4 * a.metadata().unwrap().len());
+}
+
+#[test]
+fn shared_keeper_is_expanded_only_once_during_revalidation() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path();
+    for name in ["a.zip", "b.zip", "c.zip"] {
+        zip(&dir.join(name), &[(name, "same data")]);
+    }
+    let stats = preview_stats(dir);
+    assert_eq!(stats["expanded"], 6);
+    assert_eq!(
+        stats["hash_bytes"],
+        4 * dir.join("a.zip").metadata().unwrap().len()
+    );
+}
+
+#[test]
+fn planning_hashes_a_unique_size_keeper_once_before_revalidation() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path();
+    let keeper = dir.join("a.zip");
+    zip(&keeper, &[("longer entry name", "same data")]);
+    for name in ["b.zip", "c.zip"] {
+        zip(&dir.join(name), &[(name, "same data")]);
+    }
+    let stats = preview_stats(dir);
+    assert_eq!(
+        stats["hash_bytes"],
+        3 * keeper.metadata().unwrap().len() + 2 * dir.join("b.zip").metadata().unwrap().len()
+    );
+}

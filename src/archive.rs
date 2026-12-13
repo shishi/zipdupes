@@ -309,7 +309,7 @@ fn expand_and_hash<R: Read>(reader: &mut R, meta: &Meta) -> Result<String> {
     EXPANDED_COUNT.fetch_add(1, Ordering::Relaxed);
     HASH_COUNT.fetch_add(1, Ordering::Relaxed);
     let mut hasher = blake3::Hasher::new();
-    let mut crc = 0u32;
+    let mut crc = crc32fast::Hasher::new();
     let mut total = 0u64;
     let mut buffer = [0u8; BUFFER_SIZE];
     loop {
@@ -331,12 +331,12 @@ fn expand_and_hash<R: Read>(reader: &mut R, meta: &Meta) -> Result<String> {
             bail!("項目 {} が申告サイズを超えています", meta.index);
         }
         hasher.update(chunk);
-        crc = crc_update(crc, chunk);
+        crc.update(chunk);
     }
     if total != meta.size {
         bail!("項目 {} のサイズが一致しません", meta.index);
     }
-    if crc != meta.crc {
+    if crc.finalize() != meta.crc {
         bail!("項目 {} の CRC が一致しません", meta.index);
     }
     Ok(hasher.finalize().to_hex().to_string())
@@ -359,34 +359,6 @@ impl<R: Seek> Seek for CountingReader<R> {
     fn seek(&mut self, position: SeekFrom) -> io::Result<u64> {
         self.inner.seek(position)
     }
-}
-
-const CRC_TABLE: [u32; 256] = {
-    let mut table = [0u32; 256];
-    let mut index = 0;
-    while index < 256 {
-        let mut value = index as u32;
-        let mut bit = 0;
-        while bit < 8 {
-            value = if value & 1 != 0 {
-                0xEDB8_8320 ^ (value >> 1)
-            } else {
-                value >> 1
-            };
-            bit += 1;
-        }
-        table[index] = value;
-        index += 1;
-    }
-    table
-};
-
-fn crc_update(crc: u32, data: &[u8]) -> u32 {
-    let mut value = !crc;
-    for &byte in data {
-        value = CRC_TABLE[((value ^ u32::from(byte)) & 0xff) as usize] ^ (value >> 8);
-    }
-    !value
 }
 
 #[cfg(test)]

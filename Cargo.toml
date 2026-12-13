@@ -12,6 +12,7 @@ clap = {version="4",features=["derive"]}
 crossterm = "0.29"
 ctrlc = "3"
 csv = "1.4"
+crc32fast = "1.5"
 rayon = "1"
 rusqlite = { version = "0.44", features=["bundled"] }
 serde = {version="1",features=["derive","rc"]}
@@ -29,6 +30,3 @@ windows-sys = {version="0.61",features=["Win32_Foundation","Win32_Storage_FileSy
 
 [profile.release]
 strip = true
-
-[dev-dependencies]
-crc32fast = "1.5"
