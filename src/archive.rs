@@ -51,6 +51,14 @@ pub fn hash(path: &Path) -> Result<String> {
     Ok(hasher.finalize().to_hex().to_string())
 }
 
+pub fn matches_previous(a: &Archive) -> Result<bool> {
+    if let Some(expected) = &a.hash {
+        return Ok(hash(&a.path)? == *expected);
+    }
+    let strong = matches!(a.content.as_ref(), Content::Files(entries) if entries.iter().any(|e| e.strong.is_some()));
+    Ok(parse(&a.path, strong)? == *a.content)
+}
+
 pub fn parse(path: &Path, strong: bool) -> Result<Content> {
     let metas = {
         let file = File::open(path).with_context(|| format!("開けません: {}", path.display()))?;
@@ -581,6 +589,30 @@ mod tests {
         assert_eq!(after.0 - before.0, 1);
         assert_eq!(after.1 - before.1, 3);
         assert!(hash(&dir.path().join("missing")).is_err());
+    }
+
+    #[test]
+    fn recheck_after_inode_drift_uses_the_previous_hash_or_entries() {
+        let _guard = locked();
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("input.zip");
+        write_zip(&path, &[("item", b"first")]);
+        let mut a = Archive {
+            path: path.clone(),
+            roots: vec![0],
+            stamp: crate::os::stamp(&path).unwrap(),
+            hash: None,
+            content: parse(&path, false).unwrap().into(),
+        };
+        assert!(matches_previous(&a).unwrap());
+        a.content = parse(&path, true).unwrap().into();
+        assert!(matches_previous(&a).unwrap());
+        let original_hash = hash(&path).unwrap();
+        write_zip(&path, &[("item", b"other")]);
+        assert!(!matches_previous(&a).unwrap());
+        a.content = parse(&path, false).unwrap().into();
+        a.hash = Some(original_hash);
+        assert!(!matches_previous(&a).unwrap());
     }
 
     #[test]

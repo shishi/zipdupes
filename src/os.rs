@@ -79,25 +79,65 @@ pub fn compatible(a: &Path, b: &Path) -> Result<()> {
 }
 
 #[cfg(target_os = "linux")]
-pub fn local_db(dir: &Path) -> Result<()> {
-    let meta = checked_meta(dir)?;
-    if !meta.is_dir() {
-        bail!("ディレクトリではありません: {}", dir.display());
-    }
-    let cpath = std::ffi::CString::new(dir.as_os_str().as_bytes())
+fn filesystem_type(path: &Path) -> Result<u32> {
+    let cpath = std::ffi::CString::new(path.as_os_str().as_bytes())
         .map_err(|_| anyhow::anyhow!("パスが不正です"))?;
     let mut st: libc::statfs = unsafe { std::mem::zeroed() };
     if unsafe { libc::statfs(cpath.as_ptr(), &mut st) } != 0 {
         return Err(std::io::Error::last_os_error().into());
     }
+    Ok(st.f_type as u32)
+}
+
+#[cfg(target_os = "linux")]
+pub fn local_db(dir: &Path) -> Result<()> {
+    let meta = checked_meta(dir)?;
+    if !meta.is_dir() {
+        bail!("ディレクトリではありません: {}", dir.display());
+    }
     const LOCAL: &[u32] = &[
         0xef53, 0x9123683e, 0x58465342, 0x01021994, 0x794c7630, 0xf2f52010, 0x2fc12fc1, 0x52654973,
         0x3434, 0x4d44, 0x2011bab0, 0x7366746e, 0x24051905,
     ];
-    if !LOCAL.contains(&(st.f_type as u32)) {
+    if !LOCAL.contains(&filesystem_type(dir)?) {
         bail!("ローカルディスクに DB を置いてください: {}", dir.display());
     }
     Ok(())
+}
+
+#[cfg(target_os = "linux")]
+fn parse_dev_ino(id: &str) -> Option<(u64, u64)> {
+    let (dev, ino) = id.split_once(':')?;
+    let pair = (dev.parse().ok()?, ino.parse().ok()?);
+    (format!("{}:{}", pair.0, pair.1) == id).then_some(pair)
+}
+
+#[cfg(target_os = "linux")]
+fn inode_drift_candidate(old: &Stamp, new: &Stamp) -> bool {
+    old.links == 1
+        && new.links == 1
+        && old.size == new.size
+        && old.modified == new.modified
+        && old.changed == new.changed
+        && old.allocated == new.allocated
+        && matches!((parse_dev_ino(&old.id), parse_dev_ino(&new.id)),
+            (Some((dev, ino)), Some((other_dev, other_ino))) if dev == other_dev && ino != other_ino)
+}
+
+#[cfg(target_os = "linux")]
+pub fn inode_drift(path: &Path, old: &Stamp, new: &Stamp) -> bool {
+    const CIFS_MAGIC_NUMBER: u32 = 0xff53_4d42;
+    const SMB2_MAGIC_NUMBER: u32 = 0xfe53_4d42;
+    inode_drift_candidate(old, new)
+        && matches!(
+            filesystem_type(path),
+            Ok(CIFS_MAGIC_NUMBER | SMB2_MAGIC_NUMBER)
+        )
+}
+
+#[cfg(not(target_os = "linux"))]
+pub fn inode_drift(_: &Path, _: &Stamp, _: &Stamp) -> bool {
+    false
 }
 
 #[cfg(windows)]
@@ -452,5 +492,51 @@ mod tests {
         let (d, a, _b) = setup();
         local_db(d.path()).unwrap();
         assert!(local_db(&a).is_err());
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn only_single_link_inode_changes_can_be_rechecked() {
+        let (dir, path, _) = setup();
+        let old = stamp(&path).unwrap();
+        let mut new = old.clone();
+        new.id = format!("{}:0", old.id.split_once(':').unwrap().0);
+        assert!(inode_drift_candidate(&old, &new));
+        assert!(!inode_drift_candidate(&old, &old));
+        assert!(!inode_drift(&dir.path().join("missing"), &old, &new));
+        for other in [
+            Stamp {
+                id: "invalid".into(),
+                ..new.clone()
+            },
+            Stamp {
+                id: "0:1".into(),
+                ..new.clone()
+            },
+            Stamp {
+                size: new.size + 1,
+                ..new.clone()
+            },
+            Stamp {
+                modified: new.modified + 1,
+                ..new.clone()
+            },
+            Stamp {
+                changed: new.changed + 1,
+                ..new.clone()
+            },
+            Stamp {
+                allocated: new.allocated + 1,
+                ..new.clone()
+            },
+            Stamp {
+                links: 2,
+                ..new.clone()
+            },
+        ] {
+            assert!(!inode_drift_candidate(&old, &other));
+        }
+        new.links = 2;
+        assert!(!inode_drift_candidate(&Stamp { links: 2, ..old }, &new));
     }
 }

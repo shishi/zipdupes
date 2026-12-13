@@ -107,6 +107,9 @@ pub fn scan(
             .follow_root_links(false)
             .into_iter()
             .filter_entry(|d| {
+                if d.depth() > 0 && d.file_type().is_dir() && roots.iter().any(|r| r == d.path()) {
+                    return false;
+                }
                 !d.file_type().is_symlink()
                     && !fs::symlink_metadata(d.path()).is_ok_and(|m| os::is_link(&m))
             })
@@ -236,20 +239,25 @@ pub fn scan(
     for f in groups.into_iter().flatten() {
         let content = f.content.unwrap();
         for path in f.paths {
-            if os::stamp(&path).ok().as_ref() != Some(&f.stamp) {
-                out.warn(format!("走査中に変更されました: {}", path.display()));
-                continue;
-            }
-            if let Content::Invalid(msg) | Content::Unreadable(msg) = content.as_ref() {
-                out.warn(format!("{}: {msg}", path.display()));
-            }
-            out.items.push(Archive {
+            let mut item = Archive {
                 roots: member(&path, roots),
                 path,
                 stamp: f.stamp.clone(),
                 hash: f.hash.clone(),
                 content: content.clone(),
-            });
+            };
+            match recheck(&item) {
+                Ok(stamp) => item.stamp = stamp,
+                Err(_) => {
+                    check()?;
+                    out.warn(format!("走査中に変更されました: {}", item.path.display()));
+                    continue;
+                }
+            }
+            if let Content::Invalid(msg) | Content::Unreadable(msg) = content.as_ref() {
+                out.warn(format!("{}: {msg}", item.path.display()));
+            }
+            out.items.push(item);
         }
     }
     out.items
@@ -289,15 +297,21 @@ pub fn deepen(
             .hash
             .clone()
             .unwrap_or_else(|| format!("id:{}", a.stamp.id));
-        a.content = known
+        let content = known
             .entry(key)
             .or_insert_with(|| Arc::new(archive::parse(&a.path, true).unwrap_or_else(failure)))
             .clone();
         check()?;
-        ensure!(
-            os::stamp(&a.path)? == a.stamp,
-            "走査中に書庫が変更されました"
-        );
+        let stamp = recheck(a)?;
+        if stamp != a.stamp {
+            ensure!(
+                *content == archive::parse(&a.path, true)? && os::stamp(&a.path)? == stamp,
+                "展開中に書庫が変更されました: {}",
+                a.path.display()
+            );
+            a.stamp = stamp;
+        }
+        a.content = content;
         if let Content::Invalid(msg) | Content::Unreadable(msg) = &*a.content {
             eprintln!("警告: {}: {msg}", a.path.display());
         }
@@ -306,4 +320,22 @@ pub fn deepen(
     check()?;
     tx.commit()?;
     Ok(())
+}
+
+pub fn recheck(a: &Archive) -> Result<Stamp> {
+    let current = os::stamp(&a.path)?;
+    if current == a.stamp {
+        return Ok(current);
+    }
+    ensure!(
+        os::inode_drift(&a.path, &a.stamp, &current) && canonical(&a.path)? == a.path,
+        "実体または更新情報が変わりました: {}",
+        a.path.display()
+    );
+    ensure!(
+        archive::matches_previous(a)? && os::stamp(&a.path)? == current,
+        "再検証に失敗しました: {}",
+        a.path.display()
+    );
+    Ok(current)
 }

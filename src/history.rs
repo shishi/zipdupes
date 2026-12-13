@@ -149,10 +149,7 @@ pub fn verify(db: &Db, roots: &[PathBuf], scan: &Scan, accept: bool, deep: bool)
         } else if error.is_some() {
             "CORRUPTED"
         } else if accept {
-            ensure!(
-                os::stamp(&a.path)? == a.stamp,
-                "基準の登録中に変更されました"
-            );
+            crate::scan::recheck(a)?;
             tx.execute(
                 "INSERT OR REPLACE INTO baselines VALUES(?,?)",
                 params![encode(&a.path), a.hash],

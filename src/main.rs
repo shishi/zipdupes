@@ -236,7 +236,7 @@ fn run() -> Result<()> {
             return Ok(());
         }
         Command::Apply { plan, dry_run } => {
-            let p: Plan = serde_json::from_reader(io::BufReader::new(fs::File::open(plan)?))?;
+            let mut p: Plan = serde_json::from_reader(io::BufReader::new(fs::File::open(plan)?))?;
             return p.run(&db, *dry_run, false);
         }
         Command::Find(f) => (&f.input, false),
@@ -454,7 +454,7 @@ fn find(db: &Db, items: &mut [Archive], roots: &[PathBuf], f: &Find) -> Result<(
             )?;
         }
 
-        let p = Plan::new(
+        let mut p = Plan::new(
             items,
             &choices,
             roots,

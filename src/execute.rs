@@ -3,7 +3,7 @@ use crate::{
     db::{Db, decode, encode},
     model::*,
     os,
-    scan::{canonical, member},
+    scan::{canonical, member, recheck},
 };
 use anyhow::{Context, Result, bail, ensure};
 use rusqlite::params;
@@ -24,14 +24,18 @@ struct Snapshot {
 }
 impl Snapshot {
     fn new(a: &Archive) -> Result<Self> {
+        let stamp = recheck(a)?;
         let hash = match &a.hash {
             Some(h) => h.clone(),
-            None => archive::hash(&a.path)?,
+            None => {
+                let hash = archive::hash(&a.path)?;
+                ensure!(os::stamp(&a.path)? == stamp, "走査後に変更されました");
+                hash
+            }
         };
-        ensure!(os::stamp(&a.path)? == a.stamp, "走査後に変更されました");
         Ok(Self {
             path: encode(&a.path),
-            stamp: a.stamp.clone(),
+            stamp,
             hash,
         })
     }
@@ -56,17 +60,39 @@ impl Snapshot {
         }
         Ok(())
     }
-    fn validate(&self, updates: &HashMap<String, Stamp>) -> Result<PathBuf> {
+    fn checked_path(&self) -> Result<PathBuf> {
         let p = decode(&self.path);
         ensure!(
             canonical(&p)? == p && p.is_file() && encode(&p) == self.path,
             "パスが一致しません"
         );
+        Ok(p)
+    }
+    fn validate(&self, updates: &HashMap<String, Stamp>) -> Result<PathBuf> {
+        let p = self.checked_path()?;
         ensure!(
             &os::stamp(&p)? == updates.get(&self.stamp.id).unwrap_or(&self.stamp),
             "実体または更新情報が変わりました: {}",
             p.display()
         );
+        Ok(p)
+    }
+    fn refresh(&mut self) -> Result<PathBuf> {
+        let p = self.checked_path()?;
+        let current = os::stamp(&p)?;
+        if current != self.stamp {
+            ensure!(
+                os::inode_drift(&p, &self.stamp, &current),
+                "実体または更新情報が変わりました: {}",
+                p.display()
+            );
+            ensure!(
+                archive::hash(&p)? == self.hash && os::stamp(&p)? == current,
+                "書庫が変更されました: {}",
+                p.display()
+            );
+            self.stamp = current;
+        }
         Ok(p)
     }
     fn read(&self, updates: &HashMap<String, Stamp>) -> Result<Content> {
@@ -144,7 +170,7 @@ impl Plan {
         file.sync_all()?;
         Ok(())
     }
-    pub fn run(&self, db: &Db, dry: bool, interactive: bool) -> Result<()> {
+    pub fn run(&mut self, db: &Db, dry: bool, interactive: bool) -> Result<()> {
         ensure!(self.version == 1, "不明な計画バージョンです");
         let roots: Vec<_> = self.roots.iter().map(|p| decode(p)).collect();
         ensure!(
@@ -157,8 +183,8 @@ impl Plan {
         let mut remaining = HashMap::new();
         let mut logical = 0;
         let mut physical = 0;
-        for op in &self.operations {
-            let p = op.target.validate(&updates)?;
+        for op in &mut self.operations {
+            let p = op.target.refresh()?;
             if self.action == Action::Quarantine {
                 ensure!(
                     destinations.insert(p.file_name().unwrap().to_owned()),
@@ -199,9 +225,9 @@ impl Plan {
                 physical += s.allocated
             }
         }
-        for op in &self.operations {
-            for k in &op.keepers {
-                let p = k.validate(&updates)?;
+        for op in &mut self.operations {
+            for k in &mut op.keepers {
+                let p = k.refresh()?;
                 ensure!(
                     !targets.contains(&p)
                         && !member(&p, &roots).is_empty()
