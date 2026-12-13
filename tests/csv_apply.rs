@@ -31,6 +31,8 @@ fn csv_deletes_only_selected_preview_rows_in_batches() {
         );
         String::from_utf8(out.stdout).unwrap()
     };
+    run(&["show"], false);
+    assert!(!root.join("state.db").exists());
     let report = run(
         &[
             "find",
@@ -45,6 +47,12 @@ fn csv_deletes_only_selected_preview_rows_in_batches() {
         ],
         true,
     );
+    let show_csv = ["show", "--format", "csv"];
+    let text = run(&["show"], true);
+    let created = text.lines().find(|line| line.contains("UTC")).unwrap();
+    assert!(text.contains("削除") && text.contains("2 件"));
+    assert!(text.contains("b,copy.zip") && text.contains("c.zip"));
+    assert_eq!(run(&show_csv, true), report);
     let lines: Vec<_> = report.lines().collect();
     assert_eq!(lines.len(), 3);
     let first = lines.iter().find(|s| s.contains("b,copy.zip")).unwrap();
@@ -69,8 +77,15 @@ fn csv_deletes_only_selected_preview_rows_in_batches() {
     run(&apply, true);
     assert!(!one.exists() && two.exists() && keeper.exists());
     run(&apply, false);
+    let remaining = run(&["show"], true);
+    assert!(remaining.contains(created) && remaining.contains("1 件"));
+    assert_eq!(
+        run(&show_csv, true),
+        format!("{}\r\n{second}\r\n", lines[0])
+    );
     fs::write(&csv, format!("{}\n{second}\n", lines[0])).unwrap();
     run(&apply, true);
     assert!(!two.exists() && keeper.exists());
     run(&["apply"], false);
+    run(&["show"], false);
 }

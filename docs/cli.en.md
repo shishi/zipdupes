@@ -58,6 +58,13 @@ Use the arrow keys, `PageUp`, and `PageDown` to navigate, including to collapsed
 
 Press `d` to delete, `h` to create hard links, or `v` to quarantine. Switching actions never adds candidates outside the original plan. Press `Enter` to review the changes, then `y` or `Enter` to confirm. Press `Esc` to go back or `q` in the list to cancel. For partial matches, review the list of unique files and type `DELETE` for each archive.
 
+## View a saved plan
+
+`zipdupes show [--db PATH] [--format text|csv]` reads only pending operations from the database you used for the dry run. It skips archive verification and returns an error if the database holds no plan.
+
+- `text` is the default. It shows the creation time in UTC and the action. It marks each input directory as modifiable or protected and lists the targets and archives to keep. The summary shows the pending count and estimated savings in logical and physical bytes. The creation time stays the same across batches. Older plans without a timestamp show `不明（旧版の計画）` (unknown).
+- `csv` writes only the [five dry-run columns](#save-a-csv-report). It omits the creation time and totals.
+
 ## Apply a saved plan
 
 `zipdupes apply [--db PATH] [--csv PATH] [--dry-run]` rechecks the pending operations in the same database you used for `find --dry-run`. Use only a database you control. Without `--csv`, the command selects **all pending operations**. Without `--dry-run`, it makes the changes without prompting.
@@ -65,7 +72,7 @@ Press `d` to delete, `h` to create hard links, or `v` to quarantine. Switching a
 Each database holds one plan. When `find` opens the database with `--dry-run`, `--auto`, or `--interactive`, it discards the previous plan. Even if the new run fails or finds no targets, the old plan is gone. A regular search leaves it intact. A dry run that includes an operation requiring interactive confirmation (`PARTIAL` or `UNION_SUBSET`) saves no plan.
 
 - `apply --dry-run` rechecks the selection and keeps the plan.
-- `apply --csv PATH` accepts only the five-column [deletion preview](usage.en.md#select-deletions-by-csv). Keep the header and at least one data row. You can remove or reorder rows. zipdupes deletes archives in CSV order. All five fields must match a pending deletion. A parse error, incorrect header, empty selection, duplicate target, or unmatched value stops the entire batch before deletion. The plan remains available while you correct the CSV.
+- `apply --csv PATH` accepts only a [five-column deletion CSV](usage.en.md#select-deletions-by-csv) from a dry run or `show --format csv`. Keep the header and at least one data row. You can remove or reorder rows. zipdupes deletes archives in CSV order. All five fields must match a pending deletion. A parse error, incorrect header, empty selection, duplicate target, or unmatched value stops the entire batch before deletion. The plan remains available while you correct the CSV.
 - Unless you specify `--dry-run`, zipdupes clears the plan before rechecking the archives. On success, it saves only the operations you skipped. If verification or execution fails, the plan is gone. Earlier changes can remain in place. Check the archives and run `find --dry-run` again.
 
 ## Indexing and verification
@@ -93,7 +100,7 @@ Each JSON search result contains the fields below. Paths are for display only. z
 | `candidate` | A boolean. A value of `true` indicates a candidate match based on CRC and size. |
 | `metrics` | `left`, `right`, `common`, `left_only`, and `right_only` are entry counts. `common_bytes`, `left_bytes`, and `right_bytes` count uncompressed bytes in common entries, entries unique to the left, and entries unique to the right, respectively. `left_ratio`, `right_ratio`, and `jaccard` range from 0 to 1. |
 
-Search results and CSV reports go to standard output. Progress updates, warnings, plan details, and diagnostics go to standard error. The exit code is 0 on success, 1 for an execution error, 2 for an argument parsing error, and 130 when zipdupes detects an interrupt. A completed verification returns 0 even if it reports `MODIFIED`. Check the results and warnings in automated workflows.
+Search results, CSV reports, and `show` output go to standard output. Progress updates, warnings, plan details during dry runs and execution, and diagnostics go to standard error. The exit code is 0 on success, 1 for an execution error, 2 for an argument parsing error, and 130 when zipdupes detects an interrupt. A completed verification returns 0 even if it reports `MODIFIED`. Check the results and warnings in automated workflows.
 
 ## Reading the statistics
 

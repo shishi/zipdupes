@@ -123,6 +123,8 @@ struct Operation {
 #[serde(deny_unknown_fields)]
 pub struct Plan {
     version: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    created_at: Option<i64>,
     roots: Vec<Vec<u8>>,
     allowed: Vec<usize>,
     action: Action,
@@ -132,17 +134,22 @@ pub struct Plan {
 }
 const COLUMNS: [&str; 5] = ["操作", "分類", "対象", "残す書庫", "対象サイズ(B)"];
 
-impl Operation {
-    fn csv_row(&self, action: Action) -> Result<[String; 5]> {
-        let label = match action {
+impl Action {
+    fn label(self) -> &'static str {
+        match self {
             Action::Delete => "削除",
             Action::Hardlink => "リンク",
             Action::Quarantine => "隔離",
-        };
+        }
+    }
+}
+
+impl Operation {
+    fn csv_row(&self, action: Action) -> Result<[String; 5]> {
         let kind = serde_json::to_value(self.kind)?;
         let keeper = self.keepers.first().context("保存先がありません")?;
         Ok([
-            label.to_owned(),
+            action.label().to_owned(),
             kind.as_str().context("分類が不正です")?.to_owned(),
             crate::list_path(&decode(&self.target.path)),
             crate::list_path(&decode(&keeper.path)),
@@ -177,6 +184,7 @@ impl Plan {
             .collect::<Result<_>>()?;
         Ok(Self {
             version: 1,
+            created_at: Some(crate::db::now()),
             roots: roots.iter().map(|p| encode(p)).collect(),
             allowed,
             action,
@@ -260,6 +268,7 @@ impl Plan {
         self.operations = remaining;
         Ok(Self {
             version: self.version,
+            created_at: self.created_at,
             roots: self.roots.clone(),
             allowed: self.allowed.clone(),
             action: self.action,
@@ -306,14 +315,24 @@ impl Plan {
         Ok(())
     }
 
-    pub fn apply(db: &Db, csv: Option<&Path>, dry: bool) -> Result<()> {
+    pub fn load(db: &Db) -> Result<Self> {
+        ensure!(
+            db.0.table_exists(None, "saved_plan")?,
+            "保存済みの計画がありません。同じ DB で find --dry-run を実行してください"
+        );
         let bytes: Vec<u8> =
             db.0.query_row("SELECT payload FROM saved_plan WHERE slot=1", [], |row| {
                 row.get(0)
             })
             .optional()?
             .context("保存済みの計画がありません。同じ DB で find --dry-run を実行してください")?;
-        let mut plan: Self = serde_json::from_slice(&bytes)?;
+        let plan: Self = serde_json::from_slice(&bytes)?;
+        ensure!(plan.version == 1, "不明な計画バージョンです");
+        Ok(plan)
+    }
+
+    pub fn apply(db: &Db, csv: Option<&Path>, dry: bool) -> Result<()> {
+        let mut plan = Self::load(db)?;
         let mut selected = csv.map(|path| plan.select_csv(path)).transpose()?;
         if !dry {
             Self::clear(db)?;
@@ -330,8 +349,61 @@ impl Plan {
         Ok(())
     }
 
+    fn summary(&self) -> Result<String> {
+        let mut remaining = HashMap::new();
+        let mut logical = 0u128;
+        let mut physical = 0u128;
+        for op in &self.operations {
+            let s = &op.target.stamp;
+            let n = remaining.entry(&s.id).or_insert(s.links);
+            ensure!(*n > 0, "リンク数が不正です");
+            *n -= 1;
+            if *n == 0 && self.action != Action::Quarantine {
+                logical += u128::from(s.size);
+                physical += u128::from(s.allocated)
+            }
+        }
+        Ok(format!(
+            "計画 {} 件、削減見込み 論理 {logical} B / 物理 {physical} B",
+            self.operations.len()
+        ))
+    }
+
+    pub fn show(&self, db: &Db, mut out: impl Write) -> Result<()> {
+        let created = match self.created_at {
+            Some(t) => {
+                db.0.query_row("SELECT datetime(?, 'unixepoch') || ' UTC'", [t], |row| {
+                    row.get::<_, String>(0)
+                })?
+            }
+            None => "不明（旧版の計画）".to_owned(),
+        };
+        writeln!(out, "作成日時: {created}")?;
+        writeln!(out, "操作: {}", self.action.label())?;
+        for (i, root) in self.roots.iter().enumerate() {
+            let mode = if self.allowed.contains(&i) {
+                "変更対象"
+            } else {
+                "保護"
+            };
+            writeln!(out, "入力（{mode}）: {}", crate::list_path(&decode(root)))?;
+        }
+        if self.action == Action::Quarantine
+            && let Some(dir) = &self.quarantine
+        {
+            writeln!(out, "隔離先: {}", crate::list_path(&decode(dir)))?;
+        }
+        writeln!(out, "{}（保存時の情報・再検証なし）", self.summary()?)?;
+        for op in &self.operations {
+            check()?;
+            let [action, kind, target, keeper, size] = op.csv_row(self.action)?;
+            writeln!(out, "{action} {target}  保存 {keeper}  {kind}  {size} B")?;
+        }
+        out.flush()?;
+        Ok(())
+    }
+
     pub fn run(&mut self, db: &Db, dry: bool, interactive: bool) -> Result<()> {
-        ensure!(self.version == 1, "不明な計画バージョンです");
         let roots: Vec<_> = self.roots.iter().map(|p| decode(p)).collect();
         ensure!(
             crate::scan::roots(&roots)? == roots,
@@ -359,9 +431,6 @@ impl Plan {
         let mut targets = HashSet::new();
         let mut destinations = HashSet::new();
         let mut updates = HashMap::new();
-        let mut remaining = HashMap::new();
-        let mut logical = 0;
-        let mut physical = 0;
         for op in &mut self.operations {
             let p = op.target.refresh()?;
             if let Some((_, volume)) = &quarantine {
@@ -400,14 +469,6 @@ impl Plan {
                     "リンク化できない分類です"
                 );
             }
-            let s = &op.target.stamp;
-            let n = remaining.entry(&s.id).or_insert(s.links);
-            ensure!(*n > 0, "リンク数が不正です");
-            *n -= 1;
-            if *n == 0 && self.action != Action::Quarantine {
-                logical += s.size;
-                physical += s.allocated
-            }
         }
         for op in &mut self.operations {
             for k in &mut op.keepers {
@@ -426,21 +487,14 @@ impl Plan {
                 eprintln!("内部名・構造・圧縮・属性は保存側に置き換わります。")
             }
         }
-        eprintln!(
-            "計画 {} 件、削減見込み 論理 {logical} B / 物理 {physical} B",
-            self.operations.len()
-        );
+        eprintln!("{}", self.summary()?);
         for op in &self.operations {
             check()?;
             let p = op.target.validate(&updates)?;
             let k = op.keepers[0].validate(&updates)?;
             eprintln!(
                 "{} {}  保存 {}",
-                match self.action {
-                    Action::Delete => "削除",
-                    Action::Hardlink => "リンク",
-                    Action::Quarantine => "隔離",
-                },
+                self.action.label(),
                 p.display(),
                 k.display()
             );

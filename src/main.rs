@@ -70,6 +70,11 @@ enum Command {
         #[command(subcommand)]
         command: Admin,
     },
+    #[command(about = "書庫を再検証せず、DB に残る計画を表示します")]
+    Show {
+        #[arg(long, value_enum, default_value = "text")]
+        format: ShowFormat,
+    },
     #[command(about = "同じ DB の最新の予行結果を再検証して実行します")]
     Apply {
         #[arg(
@@ -101,6 +106,11 @@ struct Input {
     rehash: bool,
     #[arg(long)]
     hash_all: bool,
+}
+#[derive(ValueEnum, Clone, Copy, PartialEq)]
+enum ShowFormat {
+    Text,
+    Csv,
 }
 #[derive(ValueEnum, Clone, Copy, PartialEq)]
 enum Format {
@@ -171,13 +181,34 @@ fn database(cli: &Cli) -> Result<(Db, Option<fs::File>)> {
         base.join("zipdupes/index.sqlite3")
     };
     let dir = p.parent().context("DB のパスが不正です")?;
-    fs::create_dir_all(dir)?;
+    let read_only = matches!(cli.cmd, Command::Show { .. });
+    if read_only {
+        ensure!(p.is_file(), "保存済みの DB がありません: {}", p.display());
+    } else {
+        fs::create_dir_all(dir)?;
+    }
     os::local_db(&dir.canonicalize()?)?;
     if let Ok(m) = fs::symlink_metadata(&p) {
         ensure!(m.is_file() && !os::is_link(&m), "DB の保存先が不正です");
     }
     let mut lock = p.as_os_str().to_owned();
     lock.push(".lock");
+    if read_only {
+        let lock = match fs::File::open(lock) {
+            Ok(file) => {
+                file.try_lock_shared()
+                    .context("別の処理が DB を使用中です")?;
+                Some(file)
+            }
+            Err(e) if e.kind() == io::ErrorKind::NotFound => None,
+            Err(e) => return Err(e.into()),
+        };
+        let conn =
+            rusqlite::Connection::open_with_flags(&p, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+        let version: i64 = conn.query_row("PRAGMA user_version", [], |row| row.get(0))?;
+        ensure!(version == 1, "未対応の DB バージョンです");
+        return Ok((Db(conn), lock));
+    }
     let lock = fs::File::options()
         .read(true)
         .write(true)
@@ -212,6 +243,7 @@ fn run() -> Result<()> {
                     | "verify"
                     | "baseline"
                     | "db"
+                    | "show"
                     | "apply"
                     | "help"
                     | "-h"
@@ -225,6 +257,19 @@ fn run() -> Result<()> {
     }
     let cli = Cli::parse_from(args);
     ctrlc::set_handler(|| CANCEL.store(true, Ordering::Relaxed))?;
+    if let Command::Show { format } = cli.cmd {
+        let (db, _lock) = database(&cli)?;
+        let plan = Plan::load(&db)?;
+        let out = io::stdout().lock();
+        return match format {
+            ShowFormat::Text => plan.show(&db, io::BufWriter::new(out)),
+            ShowFormat::Csv => plan.write_csv(
+                &mut csv::WriterBuilder::new()
+                    .terminator(csv::Terminator::CRLF)
+                    .from_writer(out),
+            ),
+        };
+    }
     let threads = cli.threads.map(usize::from).unwrap_or_else(|| {
         std::thread::available_parallelism()
             .map_or(1, usize::from)
@@ -257,6 +302,7 @@ fn run() -> Result<()> {
             }
             return Ok(());
         }
+        Command::Show { .. } => unreachable!(),
         Command::Apply { csv, dry_run } => {
             return Plan::apply(&db, csv.as_deref(), *dry_run);
         }

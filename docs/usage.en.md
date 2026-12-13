@@ -45,6 +45,16 @@ Before making changes, zipdupes rechecks the identity, metadata and hash of both
 
 Hard links share data and attributes. Editing either path affects both. If you allow links between equivalent archives, the target also takes on the other archive’s internal names, layout and compression method. Even the protected file’s link count and change time will change.
 
+## View a saved plan
+
+Use the same database as the dry run. If you specified `--db`, supply the same path again.
+
+```sh
+zipdupes show
+```
+
+[`show`](cli.en.md#view-a-saved-plan) lists pending operations and estimated space savings without rereading the archives. To check whether the archives have changed since the dry run, run `zipdupes apply --dry-run`.
+
 ## Select deletions by CSV
 
 Run the [deletion preview](cli.en.md#save-a-csv-report) to create `zipdupes-deletions.csv`. Choose a database you control and use it for all steps. Copy the CSV to `zipdupes-batch.csv`. Keep the header and only the rows you want to delete now. Leave all field values unchanged.
@@ -61,7 +71,13 @@ After you check the targets and the copies to keep, run the following command. I
 zipdupes apply --csv zipdupes-batch.csv
 ```
 
-For the next batch, copy the original CSV again and keep only pending rows. **Omitting `--csv` selects every remaining operation.** A CSV alone cannot restore a plan. To reuse an older CSV, repeat the preview and check that each selected row still matches the new plan.
+If any deletions remain, overwrite `zipdupes-batch.csv` with the pending rows. Keep the header and the rows you want to delete next.
+
+```sh
+zipdupes show --format csv > zipdupes-batch.csv
+```
+
+**Omitting `--csv` selects every remaining operation.** A CSV alone cannot restore a plan. To reuse an older CSV, repeat the preview and check that each selected row still matches the new plan.
 
 ## Index and integrity checks
 

@@ -62,6 +62,7 @@ fn changed_or_missing_keeper_never_authorizes_deletion() {
     ]));
     assert!(invoke(&["apply", "--dry-run"]));
     fs::remove_file(keep).unwrap();
+    assert!(invoke(&["show"]));
     assert!(!invoke(&["apply"]));
     assert_eq!(fs::read(target).unwrap(), before);
 }

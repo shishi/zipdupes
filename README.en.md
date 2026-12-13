@@ -26,6 +26,6 @@ zipdupes find A B --modify-from A --action delete --dry-run --format csv --stats
 
 zipdupes compares files within A and across A and B. It protects B and skips comparisons within B. The dry run saves the verified plan in the index database and prints warnings and statistics to the terminal.
 
-[Select deletions by CSV](docs/usage.en.md#select-deletions-by-csv) · [NAS example](docs/usage.en.md#preview-deletions-on-a-nas) · [Comparison scope](docs/cli.en.md#choose-which-archives-to-compare) · [Results and precautions](docs/usage.en.md#reading-the-results) · [Commands and options](docs/cli.en.md)
+[View a saved plan](docs/usage.en.md#view-a-saved-plan) · [Select deletions by CSV](docs/usage.en.md#select-deletions-by-csv) · [NAS example](docs/usage.en.md#preview-deletions-on-a-nas) · [Comparison scope](docs/cli.en.md#choose-which-archives-to-compare) · [Results and precautions](docs/usage.en.md#reading-the-results) · [Commands and options](docs/cli.en.md)
 
 [Design](docs/design.en.md) · [Testing](docs/testing.en.md) · [Releases](docs/release.md#release-instructions) · [Changelog](CHANGELOG.md#changelog) · [MIT license](LICENSE)

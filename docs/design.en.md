@@ -20,7 +20,7 @@ Candidate searches do not decompress entries. Full verification checks the size,
 
 ## Index and history
 
-The `db` module tracks the SQLite schema version in `user_version`. Initialization upgrades version 0 to version 1 in a single transaction. The module rejects unknown versions. An exclusive lock on a file next to the database serializes access. If another process holds the lock, zipdupes stops. Writes use write-ahead logging (WAL). Keep the database on local storage because network storage may not guarantee locking.
+The `db` module tracks the SQLite schema version in `user_version`. Initialization upgrades version 0 to version 1 in a single transaction. The module rejects unknown versions. Most commands take an exclusive lock on a file next to the database. `show` opens the database for reading only and takes a shared lock if the lock file exists. A lock conflict stops the command. Writes use write-ahead logging (WAL). Keep the database on local storage because network storage may not guarantee locking.
 
 | Tables | Data |
 |---|---|
@@ -31,7 +31,7 @@ The `db` module tracks the SQLite schema version in `user_version`. Initializati
 | scans | Scan start time, scope, and completion status |
 | baselines | Approved hash for each path |
 | verifications, verification_errors | Verification time, result, and errors |
-| saved_plan | Pending operations and permitted roots from the latest verified dry run |
+| saved_plan | Plan creation time, input directories, permitted roots, and pending operations |
 | operations, destinations, pending_links | Operation time, target, file identity, status, destinations, and temporary link names |
 
 `history::init` adds `saved_plan` to existing databases and keeps `user_version` at 1. Each database holds at most one plan. A CSV file selects deletions within that plan. zipdupes reads the permitted roots and verification hashes from the database.
@@ -52,7 +52,7 @@ The `execute` module checks the entire plan for duplicate targets, violations of
 
 On Linux, zipdupes checks the owner, group, mode, and extended attributes. On Windows, it checks the owner, DACL, and named streams. Hard links require both files to reside on the same volume. To replace a target, zipdupes creates a temporary link in the target directory and verifies that the link points to the same file as the destination. It then replaces the target with `rename`. If replacement fails, zipdupes never falls back to deletion. To quarantine a file, zipdupes creates a hard link without overwriting any existing file. It verifies the file identity before removing the original name.
 
-zipdupes records each planned operation in the database before changing files. A subsequent transaction records completion. At the next startup, `history` checks file identities for unfinished operations and records the outcomes without repeating the operations. It removes a leftover temporary link only if the location, name, and file identity match and the destination still refers to that file. If the state is unclear, inspect both the target and the destination.
+zipdupes records each planned operation in the database before changing files. A subsequent transaction records completion. The next time a command other than `show` opens the database, `history` checks file identities for unfinished operations and records the outcomes without repeating the operations. It removes a leftover temporary link only if the location, name, and file identity match and the destination still refers to that file. If the state is unclear, inspect both the target and the destination.
 
 Each replacement relies on the operating system's atomic rename. zipdupes cannot prevent another process from writing to a file immediately after verification. It cannot guarantee atomicity across multiple operations or across the file system and the database. An interruption during quarantine may leave both names in place. Space estimates count logical size and allocated space only when a file loses its last link. Compression, shared blocks, and snapshots may cause actual free space to differ.
 
