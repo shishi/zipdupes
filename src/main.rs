@@ -102,6 +102,8 @@ enum Format {
     Text,
     Json,
     Jsonl,
+    #[value(help = "見出し付き TSV。予行または計画保存時は検証済みの操作だけを出力")]
+    List,
 }
 #[derive(ValueEnum, Clone, Copy, PartialEq)]
 enum Verification {
@@ -213,6 +215,14 @@ fn run() -> Result<()> {
         args.insert(1, "find".into());
     }
     let cli = Cli::parse_from(args);
+    if let Command::Find(f) = &cli.cmd
+        && f.format == Format::List
+    {
+        ensure!(
+            !f.interactive && (!f.auto || f.dry_run),
+            "--format list は対話操作や自動変更には使えません。予行には --dry-run を指定してください"
+        );
+    }
     ctrlc::set_handler(|| CANCEL.store(true, Ordering::Relaxed))?;
     let threads = cli.threads.map(usize::from).unwrap_or_else(|| {
         std::thread::available_parallelism()
@@ -353,6 +363,27 @@ fn prepare_find(
     Ok(allowed)
 }
 
+fn list_path(path: &std::path::Path) -> String {
+    use std::fmt::Write;
+    let bytes = path.as_os_str().as_encoded_bytes();
+    let mut out = String::with_capacity(bytes.len());
+    for chunk in bytes.utf8_chunks() {
+        for c in chunk.valid().chars() {
+            match c {
+                '\\' => out.push_str("\\\\"),
+                '\t' => out.push_str("\\t"),
+                '\n' => out.push_str("\\n"),
+                '\r' => out.push_str("\\r"),
+                _ => out.push(c),
+            }
+        }
+        for byte in chunk.invalid() {
+            write!(out, "\\x{byte:02x}").unwrap();
+        }
+    }
+    out
+}
+
 fn find(
     db: &Db,
     items: &[Archive],
@@ -386,14 +417,20 @@ fn find(
     let mut manual = vec![];
     let mut partial = HashSet::new();
     let mut count = 0u64;
+    let plan_list = f.format == Format::List && (f.dry_run || f.plan.is_some());
     let mut output = io::BufWriter::new(io::stdout().lock());
     if f.format == Format::Json {
         write!(output, "[")?
+    } else if f.format == Format::List && !plan_list {
+        writeln!(output, "分類\t判定\t書庫A\t書庫B")?;
     }
     let candidates = compare::compare(items, &f.filters, full || change, |h| {
         check()?;
         if change && !f.filters.ignore_multiplicity {
             planner.push(&h);
+        }
+        if plan_list {
+            return Ok(());
         }
         if f.interactive {
             match h.kind {
@@ -421,6 +458,28 @@ fn find(
             Kind::Equivalent | Kind::Partial | Kind::UnionSubset | Kind::Subset
         ) && !full
             && !change;
+        if f.format == Format::List {
+            let right = if h.kind == Kind::UnionSubset {
+                let paths: Vec<_> = h
+                    .others
+                    .iter()
+                    .map(|&i| list_path(&items[i].path))
+                    .collect();
+                serde_json::to_string(&paths)?
+            } else {
+                list_path(&items[h.b].path)
+            };
+            writeln!(
+                output,
+                "{}\t{}\t{}\t{}",
+                serde_json::to_value(h.kind)?.as_str().unwrap(),
+                if candidate { "候補" } else { "確認済" },
+                list_path(&items[h.a].path),
+                right
+            )?;
+            count += 1;
+            return Ok(());
+        }
         let row = Report {
             kind: h.kind,
             left: items[h.a].path.to_string_lossy(),
@@ -494,6 +553,27 @@ fn find(
         p.run(db, f.dry_run || f.plan.is_some(), f.interactive)?;
         if let Some(path) = &f.plan {
             p.save(path)?;
+        }
+        if plan_list {
+            writeln!(output, "操作\t分類\t対象\t残す書庫\t対象サイズ(B)")?;
+            for c in &choices {
+                check()?;
+                writeln!(
+                    output,
+                    "{}\t{}\t{}\t{}\t{}",
+                    match action {
+                        Action::Delete => "削除",
+                        Action::Hardlink => "リンク",
+                        Action::Quarantine => "隔離",
+                    },
+                    serde_json::to_value(c.kind)?.as_str().unwrap(),
+                    list_path(&items[c.target].path),
+                    list_path(&items[c.keepers[0]].path),
+                    items[c.target].stamp.size,
+                )?;
+            }
+            output.flush()?;
+            count = choices.len() as u64;
         }
     }
     Ok((candidates, count))

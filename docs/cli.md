@@ -15,7 +15,7 @@
 | `--min-overlap R` | 左右の包含率の大きい方の下限。0～1、既定 0 |
 | `--min-jaccard R` | 共通数を和集合の件数で割った値の下限。0～1、既定 0 |
 | `--verification MODE` | metadata と既定の on-delete は検索で中央ディレクトリを使用。full は候補の中身も照合。変更時は全モードで再検証 |
-| `--format FORMAT` | text が既定。json は配列、jsonl は 1 行 1 結果 |
+| `--format FORMAT` | text が既定。json は配列、jsonl は 1 行 1 結果、list は見出し付きのタブ区切り一覧 |
 | `--modify-from DIR` | 変更を許す入力ルート。複数回指定可。別名 `--delete-from`。未指定のルートにも属するパスは保護 |
 | `--keep POLICY` | first は入力順。smallest と largest は書庫サイズ、oldest と newest は更新日時。保護を優先し、同順位は入力順・パス順 |
 | `--action ACTION` | delete は削除、hardlink は保存先と実体を共有、quarantine は隔離 |
@@ -27,6 +27,17 @@
 | `--plan PATH` | 新規ファイルに計画を保存。上書き不可 |
 
 3 種類の下限はすべて PARTIAL にだけ適用します。変更モードでは action と modify-from が必要です。interactive・auto・plan はいずれか 1 つです。dry-run は実行より優先します。
+
+### 一覧を保存する
+
+```sh
+zipdupes find A B --format list > pairs.tsv
+zipdupes find A B --modify-from A --action delete --dry-run --format list > deletions.tsv
+```
+
+通常検索では比較した組の分類・判定・書庫 A・書庫 B を出力します。複数の書庫で内容を補う `UNION_SUBSET` では、書庫 B の列にすべての保存先を JSON 配列で表示します。`--dry-run` または `--plan` を指定すると、検証が完了した計画の操作・分類・対象・残す書庫・対象サイズ（バイト）を出力します。対象サイズは実際に空く容量とは異なります。
+
+一覧は UTF-8 です。パス内のバックスラッシュ・タブ・改行・復帰は順に `\\`・`\t`・`\n`・`\r` と表示します。UTF-8 に変換できないバイトは `\xNN`（16 進数）で表します。対象が 0 件でも見出しを出力します。`--stats` の `results` は見出しを除いた行数です。`--interactive` や、実際に変更する `--auto` とは併用できません。警告や計画の説明は標準エラーに出ます。
 
 ### 対話操作
 
@@ -69,7 +80,7 @@ find・scan・verify・baseline accept は `--extensionless`（別名 `--detect-
 
 計画 JSON は version が 1、roots がパス配列、allowed が変更可能なルートの 0 始まりの番号配列です。action は操作名、allow_equivalent は真偽値です。quarantine は隔離先または null、operations は操作配列です。各操作は kind・target・keepers を持ちます。target と keepers の各要素は path・hash・stamp を持ちます。hash は BLAKE3 の 16 進文字列です。stamp は id 文字列と size・modified・changed・links・allocated の整数です。パスは Linux では元のバイト列、Windows では UTF-16LE のバイト列を整数配列にしたものです。
 
-検索結果は標準出力、進捗・警告・計画・診断は標準エラーです。終了コードは正常終了 0、実行エラー 1 です。引数の解析エラーでは 2、割り込みを検知した場合は 130 です。検証結果が MODIFIED でも照合自体が完了すれば 0 です。自動化では結果と警告も確認します。
+検索結果と一覧は標準出力、進捗・警告・計画の説明・診断は標準エラーです。終了コードは正常終了 0、実行エラー 1 です。引数の解析エラーでは 2、割り込みを検知した場合は 130 です。検証結果が MODIFIED でも照合自体が完了すれば 0 です。自動化では結果と警告も確認します。
 
 ## 統計の読み方
 
