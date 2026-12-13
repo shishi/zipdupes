@@ -31,7 +31,10 @@ The `db` module tracks the SQLite schema version in `user_version`. Initializati
 | scans | Scan start time, scope, and completion status |
 | baselines | Approved hash for each path |
 | verifications, verification_errors | Verification time, result, and errors |
+| saved_plan | Pending operations and permitted roots from the latest verified dry run |
 | operations, destinations, pending_links | Operation time, target, file identity, status, destinations, and temporary link names |
+
+`history::init` adds `saved_plan` to existing databases and keeps `user_version` at 1. Each database holds at most one plan. A CSV file selects deletions within that plan. zipdupes reads the permitted roots and verification hashes from the database.
 
 At the start of a scan, zipdupes records `started` in `scans`. Once the scan and any required decompression checks finish, it records `partial` if there were warnings or `complete` otherwise. If the scan or a decompression check fails or stops early, the status remains `started`. Saving the plan and running file operations have no effect on the scan status, even if those steps fail.
 

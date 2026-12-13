@@ -25,10 +25,9 @@
 | `--allow-equivalent-hardlinks` | Allow hard link replacement when only the contents match. The archive you keep determines entry names, attributes, and other metadata. |
 | `--interactive` | Select and confirm changes in the terminal. |
 | `--auto` | Process all candidates that meet the protection and retention rules. |
-| `--dry-run` | Preview the plan and verification results without changing archives. The index still updates. |
-| `--plan PATH` | Save the plan to a new file. The file must not already exist. |
+| `--dry-run` | Check changes without modifying archives. Update the index and save the verified plan in the database. |
 
-All three minimum thresholds apply only to `PARTIAL`. Changes require both `--action` and `--modify-from`. You can use at most one of `--interactive`, `--auto`, and `--plan`. `--dry-run` takes precedence over execution.
+All three minimum thresholds apply only to `PARTIAL`. Changes require both `--action` and `--modify-from`. Choose at most one of `--interactive` and `--auto`. `--dry-run` takes precedence over execution.
 
 ### Choose which archives to compare
 
@@ -47,7 +46,7 @@ zipdupes find A B --format csv > zipdupes-pairs.csv
 zipdupes find A B --modify-from A --action delete --dry-run --format csv > zipdupes-deletions.csv
 ```
 
-A regular search lists the match type, verdict, archive A, and archive B for each pair. For `UNION_SUBSET`, the archive B column contains a JSON array of all archives to keep. With `--dry-run` or `--plan`, the report lists only verified operations. Each row gives the action, match type, target, archives to keep, and target size in bytes. The target size can differ from the space you reclaim.
+A regular search lists the match type, verdict, archive A, and archive B for each pair. For `UNION_SUBSET`, the archive B column contains a JSON array of all archives to keep. With `--dry-run`, the report lists only verified operations. Each row gives the action, match type, target, archives to keep, and target size in bytes. The target size can differ from the space you reclaim.
 
 The CSV file uses UTF-8 without a byte order mark and CRLF line endings. `--format list` also produces CSV. Fields that contain commas or double quotes appear in double quotes. Each double quote inside a field appears twice. In paths, zipdupes displays backslashes, tabs, line feeds, and carriage returns as `\\`, `\t`, `\n`, and `\r`, respectively. It represents invalid UTF-8 bytes as `\xNN` in hexadecimal.
 
@@ -59,15 +58,15 @@ Use the arrow keys, `PageUp`, and `PageDown` to navigate, including to collapsed
 
 Press `d` to delete, `h` to create hard links, or `v` to quarantine. Switching actions never adds candidates outside the original plan. Press `Enter` to review the changes, then `y` or `Enter` to confirm. Press `Esc` to go back or `q` in the list to cancel. For partial matches, review the list of unique files and type `DELETE` for each archive.
 
-### Automation
+## Apply a saved plan
 
-```sh
-zipdupes find A B --modify-from A --action hardlink --plan zipdupes-links.json
-zipdupes apply zipdupes-links.json --dry-run
-zipdupes apply zipdupes-links.json
-```
+`zipdupes apply [--db PATH] [--csv PATH] [--dry-run]` rechecks the pending operations in the same database you used for `find --dry-run`. Use only a database you control. Without `--csv`, the command selects **all pending operations**. Without `--dry-run`, it makes the changes without prompting.
 
-`apply` uses the permissions in the plan to make changes. Use only plans you saved and control. zipdupes does not sign plans. Create a new plan if an archive you intend to keep disappears or if an archive changes.
+Each database holds one plan. When `find` opens the database with `--dry-run`, `--auto`, or `--interactive`, it discards the previous plan. Even if the new run fails or finds no targets, the old plan is gone. A regular search leaves it intact. A dry run that includes an operation requiring interactive confirmation (`PARTIAL` or `UNION_SUBSET`) saves no plan.
+
+- `apply --dry-run` rechecks the selection and keeps the plan.
+- `apply --csv PATH` accepts only the five-column [deletion preview](usage.en.md#select-deletions-by-csv). Keep the header and at least one data row. You can remove or reorder rows. zipdupes deletes archives in CSV order. All five fields must match a pending deletion. A parse error, incorrect header, empty selection, duplicate target, or unmatched value stops the entire batch before deletion. The plan remains available while you correct the CSV.
+- Unless you specify `--dry-run`, zipdupes clears the plan before rechecking the archives. On success, it saves only the operations you skipped. If verification or execution fails, the plan is gone. Earlier changes can remain in place. Check the archives and run `find --dry-run` again.
 
 ## Indexing and verification
 
@@ -78,7 +77,7 @@ zipdupes apply zipdupes-links.json
 
 With `find`, `scan`, `verify`, and `baseline accept`, use `--extensionless` (alias `--detect-extensionless`) to include ZIP files without extensions. `--hash-all` computes whole-file hashes for all archives. `--rehash` bypasses the cache. Both `verify` and `baseline accept` always recompute all whole-file hashes.
 
-Use `--db PATH` to specify the local index. For `find` and `apply`, `--no-db` keeps the index in memory only. This leaves no history or recovery data after an interruption.
+Use `--db PATH` to specify the local index. Only `find` accepts `--no-db`. It keeps the index in memory and saves no plan, history, or recovery data.
 
 `--threads N` accepts a positive integer. The default is the number of available CPUs or 8, whichever is smaller. After the scan, `--stats` writes `STATS` followed by JSON statistics to standard error. Use `-h` or `--help` for help and `-V` or `--version` for the version.
 
@@ -93,10 +92,6 @@ Each JSON search result contains the fields below. Paths are for display only. z
 | `others` | For `UNION_SUBSET`, an array of paths to the archives to keep, starting with `right`. Otherwise, an empty array. |
 | `candidate` | A boolean. A value of `true` indicates a candidate match based on CRC and size. |
 | `metrics` | `left`, `right`, `common`, `left_only`, and `right_only` are entry counts. `common_bytes`, `left_bytes`, and `right_bytes` count uncompressed bytes in common entries, entries unique to the left, and entries unique to the right, respectively. `left_ratio`, `right_ratio`, and `jaccard` range from 0 to 1. |
-
-In a JSON plan, `version` is 1. `roots` is an array of paths. `allowed` is an array of zero-based indices into `roots` that identify where changes are allowed. `action` names the action, and `allow_equivalent` is a boolean. `quarantine` holds the quarantine path or `null`.
-
-`operations` is an array of objects with `kind`, `target`, and `keepers` fields. Both `target` and each element of `keepers` contain `path`, `hash`, and `stamp`. The `hash` field holds a hexadecimal BLAKE3 string. The `stamp` object contains a string `id` and the integers `size`, `modified`, `changed`, `links`, and `allocated`. Plans store paths as integer arrays of raw bytes on Linux and UTF-16LE bytes on Windows.
 
 Search results and CSV reports go to standard output. Progress updates, warnings, plan details, and diagnostics go to standard error. The exit code is 0 on success, 1 for an execution error, 2 for an argument parsing error, and 130 when zipdupes detects an interrupt. A completed verification returns 0 even if it reports `MODIFIED`. Check the results and warnings in automated workflows.
 

@@ -45,7 +45,7 @@ fn changed_or_missing_keeper_never_authorizes_deletion() {
         Command::new(env!("CARGO_BIN_EXE_zipdupes"))
             .current_dir(dir)
             .args(args)
-            .arg("--no-db")
+            .args(["--db", "state.db"])
             .output()
             .unwrap()
             .status
@@ -58,11 +58,11 @@ fn changed_or_missing_keeper_never_authorizes_deletion() {
         ".",
         "--action",
         "delete",
-        "--plan",
-        "plan.json"
+        "--dry-run"
     ]));
+    assert!(invoke(&["apply", "--dry-run"]));
     fs::remove_file(keep).unwrap();
-    assert!(!invoke(&["apply", "plan.json"]));
+    assert!(!invoke(&["apply"]));
     assert_eq!(fs::read(target).unwrap(), before);
 }
 
@@ -386,7 +386,21 @@ fn quarantine_rejects_another_volume_before_writing() {
     let target = dir.join("b.zip");
     zip(&target, &[("file", "keep me")]);
     fs::copy(&target, dir.join("a.zip")).unwrap();
-    for mode in [&["--dry-run"][..], &["--plan", "plan.json"], &["--auto"]] {
+    for mode in ["--dry-run", "--auto"] {
+        run_success(
+            dir,
+            &[
+                "find",
+                ".",
+                "--modify-from",
+                ".",
+                "--action",
+                "delete",
+                "--dry-run",
+                "--db",
+                "state.db",
+            ],
+        );
         let out = Command::new(env!("CARGO_BIN_EXE_zipdupes"))
             .current_dir(dir)
             .args([
@@ -401,7 +415,7 @@ fn quarantine_rejects_another_volume_before_writing() {
                 "--db",
                 "state.db",
             ])
-            .args(mode)
+            .arg(mode)
             .output()
             .unwrap();
         let err = String::from_utf8_lossy(&out.stderr);
@@ -409,7 +423,12 @@ fn quarantine_rejects_another_volume_before_writing() {
             !out.status.success() && err.contains("ボリューム"),
             "{mode:?}: {err}"
         );
-        assert!(!dir.join("plan.json").exists());
+        let apply = Command::new(env!("CARGO_BIN_EXE_zipdupes"))
+            .current_dir(dir)
+            .args(["apply", "--db", "state.db"])
+            .output()
+            .unwrap();
+        assert!(!apply.status.success());
         assert!(target.exists() && dir.join("a.zip").exists());
         let conn = rusqlite::Connection::open(dir.join("state.db")).unwrap();
         let count: i64 = conn

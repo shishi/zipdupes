@@ -6,7 +6,7 @@ use crate::{
     scan::{canonical, member, recheck},
 };
 use anyhow::{Context, Result, bail, ensure};
-use rusqlite::params;
+use rusqlite::{OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::{HashMap, HashSet},
@@ -130,6 +130,27 @@ pub struct Plan {
     quarantine: Option<Vec<u8>>,
     operations: Vec<Operation>,
 }
+const COLUMNS: [&str; 5] = ["操作", "分類", "対象", "残す書庫", "対象サイズ(B)"];
+
+impl Operation {
+    fn csv_row(&self, action: Action) -> Result<[String; 5]> {
+        let label = match action {
+            Action::Delete => "削除",
+            Action::Hardlink => "リンク",
+            Action::Quarantine => "隔離",
+        };
+        let kind = serde_json::to_value(self.kind)?;
+        let keeper = self.keepers.first().context("保存先がありません")?;
+        Ok([
+            label.to_owned(),
+            kind.as_str().context("分類が不正です")?.to_owned(),
+            crate::list_path(&decode(&self.target.path)),
+            crate::list_path(&decode(&keeper.path)),
+            self.target.stamp.size.to_string(),
+        ])
+    }
+}
+
 impl Plan {
     pub fn new(
         items: &[Archive],
@@ -164,12 +185,151 @@ impl Plan {
             operations,
         })
     }
-    pub fn save(&self, path: &Path) -> Result<()> {
-        let mut file = fs::File::create_new(path)?;
-        serde_json::to_writer_pretty(&mut file, self)?;
-        file.sync_all()?;
+    pub fn clear(db: &Db) -> Result<()> {
+        db.0.execute("DELETE FROM saved_plan", [])?;
         Ok(())
     }
+
+    pub fn save(&self, db: &Db) -> Result<()> {
+        if self.operations.is_empty() {
+            return Ok(());
+        }
+        if self
+            .operations
+            .iter()
+            .any(|op| matches!(op.kind, Kind::Partial | Kind::UnionSubset))
+        {
+            eprintln!("対話での確認が必要な操作を含むため、計画を保存しません。");
+            return Ok(());
+        }
+        db.0.execute(
+            "INSERT INTO saved_plan(slot,payload) VALUES(1,?)",
+            [serde_json::to_vec(self)?],
+        )?;
+        eprintln!("DB に計画を保存しました（{} 件）。", self.operations.len());
+        Ok(())
+    }
+
+    pub fn write_csv(&self, csv: &mut csv::Writer<impl Write>) -> Result<()> {
+        csv.write_record(COLUMNS)?;
+        for op in &self.operations {
+            check()?;
+            csv.write_record(op.csv_row(self.action)?)?;
+        }
+        csv.flush()?;
+        Ok(())
+    }
+
+    fn select_csv(&mut self, path: &Path) -> Result<Self> {
+        ensure!(
+            self.action == Action::Delete,
+            "CSV で選択できるのは削除計画だけです"
+        );
+        let mut reader = csv::Reader::from_path(path)?;
+        ensure!(
+            reader.headers()?.iter().eq(COLUMNS),
+            "削除予行の CSV 見出しが必要です"
+        );
+        let mut rows = HashMap::new();
+        for (index, record) in reader.records().enumerate() {
+            check()?;
+            let record = record?;
+            ensure!(
+                rows.insert(record[2].to_owned(), (index, record)).is_none(),
+                "CSV に同じ対象が複数あります"
+            );
+        }
+        ensure!(!rows.is_empty(), "CSV に削除対象がありません");
+        let mut selected = Vec::with_capacity(rows.len());
+        let mut remaining = Vec::new();
+        for op in std::mem::take(&mut self.operations) {
+            let row = op.csv_row(self.action)?;
+            if let Some((index, record)) = rows.remove(&row[2]) {
+                ensure!(
+                    record.iter().eq(row.iter().map(String::as_str)),
+                    "CSV の内容が計画と一致しません: {}",
+                    row[2]
+                );
+                selected.push((index, op));
+            } else {
+                remaining.push(op);
+            }
+        }
+        ensure!(rows.is_empty(), "CSV に保存済みの計画にない対象があります");
+        selected.sort_unstable_by_key(|(index, _)| *index);
+        self.operations = remaining;
+        Ok(Self {
+            version: self.version,
+            roots: self.roots.clone(),
+            allowed: self.allowed.clone(),
+            action: self.action,
+            allow_equivalent: self.allow_equivalent,
+            quarantine: self.quarantine.clone(),
+            operations: selected.into_iter().map(|(_, op)| op).collect(),
+        })
+    }
+
+    fn refresh_remaining_links(&mut self, deleted: &Self) -> Result<()> {
+        let mut removed = HashMap::new();
+        for op in &deleted.operations {
+            let stamp = &op.target.stamp;
+            if stamp.links > 1 {
+                *removed.entry(&stamp.id).or_insert(0u64) += 1;
+            }
+        }
+        if removed.is_empty() {
+            return Ok(());
+        }
+        for op in &mut self.operations {
+            for file in std::iter::once(&mut op.target).chain(&mut op.keepers) {
+                let Some(&count) = removed.get(&file.stamp.id) else {
+                    continue;
+                };
+                let path = file.checked_path()?;
+                let current = os::stamp(&path)?;
+                let mut expected = file.stamp.clone();
+                expected.links = expected
+                    .links
+                    .checked_sub(count)
+                    .context("リンク数が不正です")?;
+                expected.changed = current.changed;
+                ensure!(
+                    current == expected
+                        && archive::hash(&path)? == file.hash
+                        && os::stamp(&path)? == current,
+                    "残りのハードリンクが変更されました: {}",
+                    path.display()
+                );
+                file.stamp = current;
+            }
+        }
+        Ok(())
+    }
+
+    pub fn apply(db: &Db, csv: Option<&Path>, dry: bool) -> Result<()> {
+        let bytes: Vec<u8> =
+            db.0.query_row("SELECT payload FROM saved_plan WHERE slot=1", [], |row| {
+                row.get(0)
+            })
+            .optional()?
+            .context("保存済みの計画がありません。同じ DB で find --dry-run を実行してください")?;
+        let mut plan: Self = serde_json::from_slice(&bytes)?;
+        let mut selected = csv.map(|path| plan.select_csv(path)).transpose()?;
+        if !dry {
+            Self::clear(db)?;
+        }
+        if let Some(batch) = &mut selected {
+            batch.run(db, dry, false)?;
+            if !dry {
+                plan.refresh_remaining_links(batch)?;
+                plan.save(db)?;
+            }
+        } else {
+            plan.run(db, dry, false)?;
+        }
+        Ok(())
+    }
+
     pub fn run(&mut self, db: &Db, dry: bool, interactive: bool) -> Result<()> {
         ensure!(self.version == 1, "不明な計画バージョンです");
         let roots: Vec<_> = self.roots.iter().map(|p| decode(p)).collect();

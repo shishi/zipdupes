@@ -45,11 +45,29 @@ Before making changes, zipdupes rechecks the identity, metadata and hash of both
 
 Hard links share data and attributes. Editing either path affects both. If you allow links between equivalent archives, the target also takes on the other archive’s internal names, layout and compression method. Even the protected file’s link count and change time will change.
 
+## Select deletions by CSV
+
+Run the [deletion preview](cli.en.md#save-a-csv-report) to create `zipdupes-deletions.csv`. Choose a database you control and use it for all steps. Copy the CSV to `zipdupes-batch.csv`. Keep the header and only the rows you want to delete now. Leave all field values unchanged.
+
+Check the selected deletions without changing the archives.
+
+```sh
+zipdupes apply --csv zipdupes-batch.csv --dry-run
+```
+
+After you check the targets and the copies to keep, run the following command. It deletes the selected archives without prompting.
+
+```sh
+zipdupes apply --csv zipdupes-batch.csv
+```
+
+For the next batch, copy the original CSV again and keep only pending rows. **Omitting `--csv` selects every remaining operation.** A CSV alone cannot restore a plan. To reuse an older CSV, repeat the preview and check that each selected row still matches the new plan.
+
 ## Index and integrity checks
 
 On Linux, zipdupes stores the index at `$XDG_DATA_HOME/zipdupes/index.sqlite3` or, if that variable is unset, `~/.local/share/zipdupes/index.sqlite3`. On Windows it uses `%LOCALAPPDATA%\zipdupes\index.sqlite3`. When scanning a mounted NAS share, keep the database on a local disk of the machine running zipdupes.
 
-The index records input paths and names inside archives. CSV files and saved plans also contain paths. Keep these files outside directories you publish and review them before sharing.
+The index records input paths and names inside archives. CSV files also contain paths. Keep these files outside directories you publish and review them before sharing.
 
 ```sh
 zipdupes scan A B --hash-all
@@ -67,6 +85,18 @@ To run zipdupes directly on a NAS, change to the directory containing the execut
 
 ```sh
 ./zipdupes find incoming library --modify-from incoming --action delete --dry-run --db ./zipdupes.sqlite3 --format csv --stats > "zipdupes-deletions-$(date +%Y%m%d-%H%M%S).csv"
+```
+
+To recheck all pending deletions, run this command in the same directory. Check the warnings and the CSV before you proceed.
+
+```sh
+./zipdupes apply --db ./zipdupes.sqlite3 --dry-run
+```
+
+To delete **all pending targets** without prompting, run the command below. To delete only [selected rows](#select-deletions-by-csv), add `--csv zipdupes-batch.csv` to both `apply` commands.
+
+```sh
+./zipdupes apply --db ./zipdupes.sqlite3
 ```
 
 ## Limitations and troubleshooting

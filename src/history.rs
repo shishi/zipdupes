@@ -38,6 +38,7 @@ pub fn finish(
 }
 pub fn init(db: &Db) -> Result<()> {
     db.0.execute_batch("
+ CREATE TABLE IF NOT EXISTS saved_plan(slot INTEGER PRIMARY KEY CHECK(slot=1), payload BLOB NOT NULL);
  CREATE TABLE IF NOT EXISTS scans(id INTEGER PRIMARY KEY, at_sec INTEGER NOT NULL DEFAULT(unixepoch()),scope TEXT NOT NULL,state TEXT NOT NULL);
  CREATE TABLE IF NOT EXISTS baselines(path BLOB PRIMARY KEY NOT NULL,hash TEXT NOT NULL);
  CREATE TABLE IF NOT EXISTS verifications(at_sec INTEGER NOT NULL DEFAULT(unixepoch()),path BLOB NOT NULL,state TEXT NOT NULL);

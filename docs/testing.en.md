@@ -23,8 +23,9 @@ On Windows, replace `python3` with `python` and use `target/release/zipdupes.exe
 | planner | Equivalence classes, containment chains and branches, retention priorities, protected archives, and empty or corrupt archives |
 | db and os | Database initialization and reload, cache invalidation, path representation, file identity, permissions, and extended attributes |
 | tui and cli | Shared selections, space estimates, separate verification baselines, and cancellation if a destination disappears |
-| safety.py | Different payloads with the same CRC32 and size, deletion, retained contents, link counts, replacement, quarantine, plan changes, and baseline verification |
-| verify.py | Overlap thresholds, consistent plans across concurrency settings and runs with and without a database, same-size changes, renames, and rejection of quarantine name conflicts. On Linux, the tests also cover locks, permissions, links, and non-UTF-8 paths. |
+| csv_apply | Selective deletion in batches, rejection of duplicate or mismatched rows, and refusal to reuse a completed plan |
+| safety.py | Different payloads with the same CRC32 and size, deletion, retained contents, link counts, replacement, quarantine, refusal to delete an archive that changed after a dry run, and baseline verification |
+| verify.py | Overlap thresholds, consistent dry-run CSV output across concurrency settings and runs with and without a database, same-size changes, renames, and rejection of quarantine name conflicts. On Linux, the tests also cover locks, permissions, links, and non-UTF-8 paths. |
 | scale_sparse | Detection of 50,000 pairs with matching contents in synthetic metadata for 100,000 archives |
 
 The tests use Python's `zipfile` and Rust's `ZipWriter` to generate ZIP files.

@@ -27,7 +27,10 @@ db の SQLite スキーマは user_version で管理します。初期化はバ�
 | scans | 走査開始日時・範囲・完了状態 |
 | baselines | パスごとに承認したハッシュ |
 | verifications, verification_errors | 照合日時・判定とエラー |
+| saved_plan | 最新の予行で検証した計画のうち未実行の操作と変更を許可した範囲 |
 | operations, destinations, pending_links | 操作日時・対象・実体・状態、保存先、一時リンク名 |
+
+`history::init` は既存の DB にも `saved_plan` を追加し、`user_version` を 1 に保ちます。DB ごとに計画は 1 件だけです。CSV はその計画から削除対象を選ぶために使います。変更範囲や照合用のハッシュは DB から読み取ります。
 
 走査開始時に `scans` に `started` を記録します。必要な展開検証まで走査が終わると、警告があれば `partial`、なければ `complete` に更新します。走査や展開検証に失敗した場合や中断した場合は `started` のまま残ります。その後の計画保存やファイル操作の成否は走査状態に影響しません。
 

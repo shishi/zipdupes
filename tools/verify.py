@@ -1,3 +1,4 @@
+import csv
 import json
 import os
 import shutil
@@ -62,30 +63,21 @@ with tempfile.TemporaryDirectory() as tmp:
     assert len(rows("--cross-only")) < len(base)
     extra = a / "copy.zip"
     shutil.copyfile(y, extra)
-    plan = root / "plan"
     change = [a, b, "--action", "delete", "--modify-from", a]
-    run(*change, "--plan", plan, "--threads", "1")
-    plan2 = root / "plan2"
-    run(*change, "--plan", plan2, "--threads", "4")
-    saved = json.loads(plan.read_bytes())
-    assert saved["operations"] and saved == json.loads(plan2.read_bytes())
-    assert len(saved["operations"]) == 1
-    encoding = "utf-16-le" if os.name == "nt" else "utf-8"
-    op = saved["operations"][0]
-    assert bytes(op["target"]["path"]).decode(encoding).endswith(extra.name)
-    assert bytes(op["keepers"][0]["path"]).decode(encoding).endswith(y.name)
-    unindexed = root / "unindexed"
-    subprocess.run([exe, *change, "--plan", unindexed, "--no-db", "--threads", "3"], check=True)
-    assert saved == json.loads(unindexed.read_bytes())
+    preview = [*change, "--dry-run", "--format", "csv"]
+    saved = run(*preview, "--threads", "1").stdout
+    _, op = csv.reader(saved.decode().splitlines())
+    assert op[:2] == ["削除", "IDENTICAL"]
+    assert op[2].endswith(extra.name) and op[3].endswith(y.name)
+    assert saved == run(*preview, "--threads", "4").stdout
+    assert saved == subprocess.check_output([exe, *preview, "--no-db", "--threads", "3"])
     extra.unlink()
     shutil.copyfile(y, extra)
     x.unlink()
     write(x, ["one", "one", "two"])
-    shuffled = root / "shuffled"
-    run(*change, "--plan", shuffled, "--threads", "2", "--rehash")
-    other = json.loads(shuffled.read_bytes())["operations"]
-    assert [(m["target"]["path"], m["keepers"][0]["path"]) for m in other] == [(op["target"]["path"],op["keepers"][0]["path"])]
-    extra.unlink()
+    assert saved == run(*preview, "--threads", "2", "--rehash").stdout
+    run("apply")
+    assert not extra.exists() and x.exists() and y.exists() and z.exists()
     write(x, ["one"])
     run("baseline", "accept", a, b)
     mtime = x.stat().st_mtime_ns
@@ -102,10 +94,9 @@ with tempfile.TemporaryDirectory() as tmp:
     y.unlink()
     shutil.copyfile(x, y)
     z.unlink()
-    plan.unlink()
-    run(*change, "--plan", plan)
+    run(*change, "--dry-run")
     y.unlink()
-    run("apply", plan, fail=True)
+    run("apply", fail=True)
     assert x.exists()
     shutil.copyfile(x, y)
     q = root / "q"
@@ -151,18 +142,20 @@ with tempfile.TemporaryDirectory() as tmp:
     b.mkdir()
     x, y = a / "x.zip", b / "y.zip"
     write(y, ["safe"])
-    for i, opts in enumerate((["--no-db"], ["--db", db])):
-        shutil.copyfile(y, x)
-        plan = root / f"{i}.json"
-        subprocess.run([exe, a, b, "--action", "hardlink", "--modify-from", a, "--plan", plan, "--no-db"], check=True)
-        subprocess.run([exe, "apply", plan, *opts], check=True)
-        assert x.samefile(y)
-        if i == 1:
-            with sqlite3.connect(db) as c:
-                assert c.execute("select count(*) from paths").fetchone()[0] == 2
-                assert c.execute("pragma foreign_key_check").fetchall() == []
-            c.close()
-        x.unlink()
+    shutil.copyfile(y, x)
+    preview = [a, b, "--action", "hardlink", "--modify-from", a, "--dry-run"]
+    env = dict(os.environ, XDG_DATA_HOME=str(root), LOCALAPPDATA=str(root))
+    subprocess.run([exe, *preview, "--no-db"], check=True, env=env)
+    assert not (root / "zipdupes").exists()
+    assert subprocess.run([exe, "apply", "--no-db"], capture_output=True, env=env).returncode != 0
+    assert not x.samefile(y)
+    run(*preview)
+    run("apply")
+    assert x.samefile(y)
+    with sqlite3.connect(db) as c:
+        assert c.execute("select count(*) from paths").fetchone()[0] == 2
+        assert c.execute("pragma foreign_key_check").fetchall() == []
+    c.close()
 
 with tempfile.TemporaryDirectory() as tmp:
     root = Path(tmp)

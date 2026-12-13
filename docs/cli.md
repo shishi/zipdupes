@@ -25,10 +25,9 @@
 | `--allow-equivalent-hardlinks` | 内容一致でも置換を許可。内部名・属性などは保存側のものになる |
 | `--interactive` | 端末で選択して確認 |
 | `--auto` | 保護範囲と保存条件を満たす候補を一括処理 |
-| `--dry-run` | 書庫を変えず計画と検証結果を確認。索引は更新 |
-| `--plan PATH` | 新規ファイルに計画を保存。上書き不可 |
+| `--dry-run` | 書庫を変更せずに検証し、索引を更新して計画を DB に保存 |
 
-3 種類の下限はすべて PARTIAL にだけ適用します。変更モードでは action と modify-from が必要です。interactive・auto・plan はいずれか 1 つです。dry-run は実行より優先します。
+3 種類の下限はすべて `PARTIAL` にだけ適用します。変更モードでは `--action` と `--modify-from` が必要です。`--interactive` と `--auto` は併用できません。`--dry-run` は実行より優先します。
 
 ### 比較する範囲を指定する
 
@@ -47,7 +46,7 @@ zipdupes find A B --format csv > zipdupes-pairs.csv
 zipdupes find A B --modify-from A --action delete --dry-run --format csv > zipdupes-deletions.csv
 ```
 
-通常検索では比較した組の分類・判定・書庫 A・書庫 B を出力します。複数の書庫で内容を補う `UNION_SUBSET` では、書庫 B の列にすべての保存先を JSON 配列で表示します。`--dry-run` または `--plan` を指定すると、検証が完了した計画の操作・分類・対象・残す書庫・対象サイズ（バイト）を出力します。対象サイズは実際に空く容量とは異なります。
+通常検索では比較した組の分類・判定・書庫 A・書庫 B を出力します。複数の書庫で内容を補う `UNION_SUBSET` では、書庫 B の列にすべての保存先を JSON 配列で表示します。`--dry-run` を指定すると、検証が完了した計画の操作・分類・対象・残す書庫・対象サイズ（バイト）を出力します。対象サイズは実際に空く容量とは異なります。
 
 一覧は UTF-8（BOM なし）の CSV で、行末は CRLF です。`--format list` も CSV を出力します。カンマや二重引用符を含む列は二重引用符で囲み、列内の二重引用符は重ねます。パス内のバックスラッシュ・タブ・改行・復帰は順に `\\`・`\t`・`\n`・`\r` と表示します。UTF-8 に変換できないバイトは `\xNN`（16 進数）で表します。対象が 0 件でも見出しを出力します。`--stats` の `results` は見出しを除いた行数です。`--interactive` や、実際に変更する `--auto` とは併用できません。警告や計画の説明は標準エラーに出ます。
 
@@ -57,15 +56,15 @@ zipdupes find A B --modify-from A --action delete --dry-run --format csv > zipdu
 
 d で削除、h でリンク、v で隔離を選びます。切り替えても当初の計画にない候補は追加しません。Enter で確認してから y または Enter で決定します。Esc で戻り、一覧の q で中止します。部分重複には固有ファイルの一覧を確認後、書庫ごとに DELETE と入力します。
 
-### 自動化
+## 保存した計画を実行する
 
-```sh
-zipdupes find A B --modify-from A --action hardlink --plan zipdupes-links.json
-zipdupes apply zipdupes-links.json --dry-run
-zipdupes apply zipdupes-links.json
-```
+`zipdupes apply [--db PATH] [--csv PATH] [--dry-run]` は、`find --dry-run` と同じ DB に残る操作を再検証します。自分で管理する DB だけを使ってください。`--csv` を省くと**残りの全件**が対象です。`--dry-run` を省くと確認なしで実行します。
 
-apply は計画内の変更権限を使用します。自分で保存して管理した計画だけを使ってください。署名機能はありません。保存先が消えた場合や書庫が更新された場合は新しい計画を作ります。
+DB に保存できる計画は 1 件です。`find` に `--dry-run`・`--auto`・`--interactive` のいずれかを指定すると、DB を開いた時点で前の計画を破棄します。新しい処理が失敗した場合や対象が 0 件の場合も、前の計画は使えません。通常検索では計画を保持します。対話での確認が必要な操作（`PARTIAL`・`UNION_SUBSET`）を含む予行では計画を保存しません。
+
+- `apply --dry-run` は対象を再検証し、計画を保持します。
+- `apply --csv PATH` は[削除の予行で出力した 5 列の CSV](usage.md#csv-で削除対象を選ぶ) だけを受け付けます。見出しと 1 行以上のデータを残してください。行の削除と並べ替えができます。削除は CSV の行順に進みます。各行は DB に残る削除予定と 5 列すべてが一致する必要があります。解析エラー・見出しの誤り・データ行なし・対象の重複・値の不一致のいずれかがあれば、書庫を削除する前に CSV 全体を拒否します。計画は残るので CSV を修正して再試行できます。
+- 本実行では書庫の再検証前に計画を破棄します。成功すると選ばなかった操作だけを DB に保存し直します。再検証や実行に失敗すると計画は残りません。途中まで変更が済んでいる場合があるため、書庫を確認してから `find --dry-run` をやり直してください。
 
 ## 索引と検証
 
@@ -76,7 +75,7 @@ apply は計画内の変更権限を使用します。自分で保存して管�
 
 find・scan・verify・baseline accept は `--extensionless`（別名 `--detect-extensionless`）で拡張子のない ZIP も探します。`--hash-all` は全体ハッシュの計算対象を全件に広げます。`--rehash` はキャッシュを使用しません。verify と baseline accept は常に全件の全体ハッシュを再計算します。
 
-共通の `--db PATH` はローカルの索引を指定します。find と apply では代わりに `--no-db` でメモリだけを使用できます。その場合は履歴も中断時の復旧情報も残りません。`--threads N` は正整数で既定は利用可能な CPU 数と 8 の小さい方です。`--stats` は走査後に標準エラーへ STATS と統計 JSON を出力します。`-h`・`--help` でヘルプ、`-V`・`--version` で版を表示します。
+共通の `--db PATH` はローカルの索引を指定します。`find` に限り `--no-db` で索引をメモリ上だけに置けます。その場合は計画・履歴・中断時の復旧情報が残りません。`--threads N` は正整数で既定は利用可能な CPU 数と 8 の小さい方です。`--stats` は走査後に標準エラーへ STATS と統計 JSON を出力します。`-h`・`--help` でヘルプ、`-V`・`--version` で版を表示します。
 
 ## データ形式
 
@@ -89,8 +88,6 @@ find・scan・verify・baseline accept は `--extensionless`（別名 `--detect-
 | others | UNION_SUBSET の保存先パス配列。先頭は right。他は空配列 |
 | candidate | 真なら CRC とサイズに基づく候補 |
 | metrics | left・right・common・left_only・right_only は件数。common_bytes・left_bytes・right_bytes は共通・左固有・右固有の展開後バイト数。left_ratio・right_ratio・jaccard は 0～1 |
-
-計画 JSON は version が 1、roots がパス配列、allowed が変更可能なルートの 0 始まりの番号配列です。action は操作名、allow_equivalent は真偽値です。quarantine は隔離先または null、operations は操作配列です。各操作は kind・target・keepers を持ちます。target と keepers の各要素は path・hash・stamp を持ちます。hash は BLAKE3 の 16 進文字列です。stamp は id 文字列と size・modified・changed・links・allocated の整数です。パスは Linux では元のバイト列、Windows では UTF-16LE のバイト列を整数配列にしたものです。
 
 検索結果と一覧は標準出力、進捗・警告・計画の説明・診断は標準エラーです。終了コードは正常終了 0、実行エラー 1 です。引数の解析エラーでは 2、割り込みを検知した場合は 130 です。検証結果が MODIFIED でも照合自体が完了すれば 0 です。自動化では結果と警告も確認します。
 

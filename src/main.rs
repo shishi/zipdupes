@@ -70,10 +70,15 @@ enum Command {
         #[command(subcommand)]
         command: Admin,
     },
-    #[command(about = "保存した計画を再検証して実行します")]
+    #[command(about = "同じ DB の最新の予行結果を再検証して実行します")]
     Apply {
-        plan: PathBuf,
-        #[arg(long)]
+        #[arg(
+            long,
+            value_name = "PATH",
+            help = "削除予行の CSV に残した行だけを選択します"
+        )]
+        csv: Option<PathBuf>,
+        #[arg(long, help = "選択した操作を再検証し、計画と書庫を維持します")]
         dry_run: bool,
     },
 }
@@ -104,7 +109,7 @@ enum Format {
     Jsonl,
     #[value(
         alias = "list",
-        help = "見出し付き CSV（別名 list）。予行または計画保存時は検証済みの操作だけを出力"
+        help = "見出し付き CSV（別名 list）。予行時は検証済みの操作だけを出力"
     )]
     Csv,
 }
@@ -134,19 +139,20 @@ struct Find {
     allow_equivalent_hardlinks: bool,
     #[arg(long)]
     quarantine_dir: Option<PathBuf>,
-    #[arg(long,conflicts_with_all=["auto","plan"])]
+    #[arg(long, conflicts_with = "auto")]
     interactive: bool,
-    #[arg(long, conflicts_with = "plan")]
+    #[arg(long)]
     auto: bool,
-    #[arg(long)]
+    #[arg(
+        long,
+        help = "書庫を変更せず、検証済みの計画を DB に保存します（--no-db を除く）"
+    )]
     dry_run: bool,
-    #[arg(long)]
-    plan: Option<PathBuf>,
 }
 fn database(cli: &Cli) -> Result<(Db, Option<fs::File>)> {
     if cli.no_db {
         ensure!(
-            matches!(cli.cmd, Command::Find(_) | Command::Apply { .. }),
+            matches!(cli.cmd, Command::Find(_)),
             "このコマンドには DB が必要です"
         );
         return Ok((db::open(None)?, None));
@@ -218,14 +224,6 @@ fn run() -> Result<()> {
         args.insert(1, "find".into());
     }
     let cli = Cli::parse_from(args);
-    if let Command::Find(f) = &cli.cmd
-        && f.format == Format::Csv
-    {
-        ensure!(
-            !f.interactive && (!f.auto || f.dry_run),
-            "--format csv は対話操作や自動変更には使えません。予行には --dry-run を指定してください"
-        );
-    }
     ctrlc::set_handler(|| CANCEL.store(true, Ordering::Relaxed))?;
     let threads = cli.threads.map(usize::from).unwrap_or_else(|| {
         std::thread::available_parallelism()
@@ -240,6 +238,17 @@ fn run() -> Result<()> {
     }
     let (db, _lock) = database(&cli)?;
     history::init(&db)?;
+    if matches!(&cli.cmd, Command::Find(f) if f.needs_plan()) {
+        Plan::clear(&db)?;
+    }
+    if let Command::Find(f) = &cli.cmd
+        && f.format == Format::Csv
+    {
+        ensure!(
+            !f.interactive && (!f.auto || f.dry_run),
+            "--format csv は対話操作や自動変更には使えません。予行には --dry-run を指定してください"
+        );
+    }
     let (input, verify) = match &cli.cmd {
         Command::Db { command } => {
             match command {
@@ -248,9 +257,8 @@ fn run() -> Result<()> {
             }
             return Ok(());
         }
-        Command::Apply { plan, dry_run } => {
-            let mut p: Plan = serde_json::from_reader(io::BufReader::new(fs::File::open(plan)?))?;
-            return p.run(&db, *dry_run, false);
+        Command::Apply { csv, dry_run } => {
+            return Plan::apply(&db, csv.as_deref(), *dry_run);
         }
         Command::Find(f) => (&f.input, false),
         Command::Scan(i) => (i, false),
@@ -312,7 +320,15 @@ fn run() -> Result<()> {
     let (mut candidates, mut results) = (0, 0);
     match cli.cmd {
         Command::Find(f) => {
-            (candidates, results) = find(&db, &scanned.items, &roots, &f, allowed, &writable)?;
+            (candidates, results) = find(
+                &db,
+                &scanned.items,
+                &roots,
+                &f,
+                allowed,
+                &writable,
+                !cli.no_db,
+            )?;
         }
         Command::Scan(_) => println!("{} 件を走査しました", scanned.items.len()),
         Command::Verify { deep, .. } => history::verify(&db, &roots, &scanned, false, deep)?,
@@ -331,7 +347,7 @@ fn run() -> Result<()> {
 
 impl Find {
     fn needs_plan(&self) -> bool {
-        self.auto || self.interactive || self.plan.is_some() || self.dry_run
+        self.auto || self.interactive || self.dry_run
     }
 }
 
@@ -409,6 +425,7 @@ fn find(
     f: &Find,
     allowed: Vec<usize>,
     writable: &[bool],
+    persist: bool,
 ) -> Result<(u64, u64)> {
     let full = f.verification == Verification::Full;
     let change = f.needs_plan();
@@ -432,7 +449,7 @@ fn find(
     let mut manual = vec![];
     let mut partial = HashSet::new();
     let mut count = 0u64;
-    let plan_list = f.format == Format::Csv && (f.dry_run || f.plan.is_some());
+    let plan_list = f.format == Format::Csv && f.dry_run;
     let mut output = io::BufWriter::new(io::stdout());
     let mut csv = csv::WriterBuilder::new()
         .terminator(csv::Terminator::CRLF)
@@ -568,34 +585,16 @@ fn find(
             f.allow_equivalent_hardlinks,
             f.quarantine_dir.as_deref(),
         )?;
-        p.run(db, f.dry_run || f.plan.is_some(), f.interactive)?;
-        if let Some(path) = &f.plan {
-            p.save(path)?;
-        }
+        p.run(db, f.dry_run, f.interactive)?;
         if plan_list {
-            csv.write_record(["操作", "分類", "対象", "残す書庫", "対象サイズ(B)"])?;
-            for c in &choices {
-                check()?;
-                let kind = serde_json::to_value(c.kind)?;
-                let target = list_path(&items[c.target].path);
-                let keeper = list_path(&items[c.keepers[0]].path);
-                let size = items[c.target].stamp.size.to_string();
-                csv.write_record([
-                    match action {
-                        Action::Delete => "削除",
-                        Action::Hardlink => "リンク",
-                        Action::Quarantine => "隔離",
-                    },
-                    kind.as_str().unwrap(),
-                    target.as_str(),
-                    keeper.as_str(),
-                    size.as_str(),
-                ])?;
-            }
+            p.write_csv(&mut csv)?;
             count = choices.len() as u64;
         }
-    }
-    if f.format == Format::Csv {
+        if f.dry_run && persist {
+            check()?;
+            p.save(db)?;
+        }
+    } else if f.format == Format::Csv {
         csv.flush()?;
     }
     Ok((candidates, count))

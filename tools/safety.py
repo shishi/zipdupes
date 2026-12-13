@@ -35,7 +35,7 @@ with tempfile.TemporaryDirectory() as tmp:
     change = [*find, "--modify-from", a, "--action"]
     delete = [*change, "delete"]
     link = [*change, "hardlink", "--auto"]
-    plan = root / "plan.json"
+    apply = ["apply", "--db", db]
     u = b"collision-alpha-payload".ljust(48, b"-") + bytes.fromhex("33bb2b19")
     v = b"collision-beta-payload".ljust(48, b".") + bytes.fromhex("1cf8195c")
     assert len(u) == len(v) and u != v and binascii.crc32(u) == binascii.crc32(v)
@@ -60,18 +60,26 @@ with tempfile.TemporaryDirectory() as tmp:
     assert x.samefile(y) and not outside.samefile(y) and outside.read_bytes() == saved
     x.unlink()
     shutil.copyfile(y, x)
+    run(*delete, "--dry-run")
+    run("find", b, "--modify-from", b, "--action", "delete", "--dry-run", "--db", db)
+    run(*apply, fail=True)
+    assert x.exists()
+    run(*delete, "--dry-run")
+    run(*delete, root / "missing", "--dry-run", fail=True)
+    run(*apply, fail=True)
+    assert x.exists()
     run(*delete, "--auto", "--dry-run")
     assert x.exists()
-    run(*delete, "--plan", plan)
-    run("apply", plan, "--dry-run", "--db", db)
+    run(*apply, "--dry-run")
     assert x.exists()
     write(x, u)
-    run("apply", plan, "--db", db, fail=True)
+    run(*apply, fail=True)
     assert zipfile.ZipFile(x).read("p0") == u
     shutil.copyfile(y, x)
-    plan.unlink()
-    run(*delete, "--plan", plan)
-    run("apply", plan, "--db", db)
+    run(*delete, "--dry-run")
+    run(*apply, "--dry-run")
+    run(*apply)
+    run(*apply, fail=True)
     assert not x.exists() and y.read_bytes() == saved
     write(x, u)
     write(a / "mid.zip", u, v)

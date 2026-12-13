@@ -45,11 +45,29 @@ zipdupes find A B --cross-only --verification full --format json
 
 ハードリンク化すると内容と属性を共有し、一方の書き換えが他方にも反映されます。内容一致を許可すると内部名・構成・圧縮方式も保存側に変わります。保護側でもリンク数と変更時刻は変化します。
 
+## CSV で削除対象を選ぶ
+
+[削除の予行](cli.md#一覧を保存する)で `zipdupes-deletions.csv` を作ります。予行から実行まで自分で管理する同じ DB を使ってください。CSV を `zipdupes-batch.csv` にコピーし、見出しと今回削除する行だけを残します。各列の値は変えないでください。
+
+まず、書庫を変更せずに選んだ行を再検証します。
+
+```sh
+zipdupes apply --csv zipdupes-batch.csv --dry-run
+```
+
+「対象」と「残す書庫」を確認してから次のコマンドを実行します。選んだ書庫を確認なしで削除します。
+
+```sh
+zipdupes apply --csv zipdupes-batch.csv
+```
+
+次回は元の CSV をもう一度コピーし、未実行の行だけを選びます。**`--csv` を省くと残りの全件が対象になります。** CSV だけでは計画を復元できません。古い CSV を使う場合は予行をやり直し、選んだ行が新しい計画と一致することを確認してください。
+
 ## 索引と整合性の点検
 
 既定の保存先は Linux の `$XDG_DATA_HOME/zipdupes/index.sqlite3`、未設定時は `~/.local/share/zipdupes/index.sqlite3`、Windows の `%LOCALAPPDATA%\zipdupes\index.sqlite3` です。NAS をマウントして使う場合は、共有フォルダーを入力に指定し、DB は実行する端末のローカルディスクに置きます。
 
-索引には入力パスや書庫内のファイル名が残ります。CSV と計画ファイルにもパスが含まれます。公開する作業フォルダーの外に保存し、共有前に内容を確認してください。
+索引には入力パスや書庫内のファイル名が残ります。CSV にもパスが含まれます。公開する作業フォルダーの外に保存し、共有前に内容を確認してください。
 
 ```sh
 zipdupes scan A B --hash-all
@@ -67,6 +85,18 @@ NAS 上で直接実行する場合は、実行ファイルを置いたディレ�
 
 ```sh
 ./zipdupes find incoming library --modify-from incoming --action delete --dry-run --db ./zipdupes.sqlite3 --format csv --stats > "zipdupes-deletions-$(date +%Y%m%d-%H%M%S).csv"
+```
+
+同じディレクトリで削除予定の全件を再検証します。警告と CSV の内容を確認してください。
+
+```sh
+./zipdupes apply --db ./zipdupes.sqlite3 --dry-run
+```
+
+次のコマンドは確認なしで**残りの全件を削除します**。[CSV で選んだ行](#csv-で削除対象を選ぶ)だけを削除する場合は、再検証と実行の両方に `--csv zipdupes-batch.csv` を付けます。
+
+```sh
+./zipdupes apply --db ./zipdupes.sqlite3
 ```
 
 ## 制限とトラブルシューティング
