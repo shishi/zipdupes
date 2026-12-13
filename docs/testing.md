@@ -2,6 +2,16 @@
 
 [English](testing.en.md)
 
+## Nix の開発環境
+
+Linux（x86_64・ARM64）では、[Nix の設定](usage.md#nix-でインストールする)を済ませてリポジトリ直下で `nix develop` を実行します。Rust、Cargo、C コンパイラーでビルドできます。rustfmt・Clippy・rust-analyzer と Python 3 も使えます。
+
+`nix flake check` はパッケージをビルドし、Rust のテストと実行ファイルのバージョン確認を行います。Nix の隔離環境では拡張属性を読み取れない場合があるため、同じ所有者のファイルをハードリンクにできるか確かめるテストを 1 件除外しています。
+
+このテストも含めて確認するには、拡張属性を読み取れる環境で `nix develop -c cargo test --locked` を実行します。
+
+## 手動でテストする
+
 Rust stable と Python 3.10 以降を使います。単体試験と統合試験の入力は一時ディレクトリで生成します。実データは指定しません。
 
 ```sh

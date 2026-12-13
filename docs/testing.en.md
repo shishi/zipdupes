@@ -2,6 +2,16 @@
 
 [日本語](testing.md)
 
+## Nix development shell
+
+On Linux (x86_64 or ARM64), [configure Nix](usage.en.md#install-with-nix) and run `nix develop` from the repository root. The shell provides Rust, Cargo, a C compiler, rustfmt, Clippy, rust-analyzer, and Python 3.
+
+Run `nix flake check` to build the package, run the Rust tests, and verify the packaged executable’s version. The Nix sandbox can block access to extended attributes, so the package build skips one test that checks whether files with the same owner qualify for hard linking.
+
+To include that test, run `nix develop -c cargo test --locked` where you can read extended attributes.
+
+## Run tests manually
+
 Use stable Rust and Python 3.10 or later. The unit and integration tests generate inputs in temporary directories. Keep real data out of the tests.
 
 ```sh

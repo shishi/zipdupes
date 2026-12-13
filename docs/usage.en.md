@@ -4,6 +4,18 @@
 
 ## Installation
 
+### Install with Nix
+
+On Linux (x86_64 or ARM64), enable `nix-command` and `flakes` in Nix. Run this command from the repository root.
+
+```sh
+nix profile add .
+```
+
+To try zipdupes without installing it, run `nix run . -- A B` with your folders in place of `A` and `B`. For development, see the [Nix development shell](testing.en.md#nix-development-shell).
+
+### Release binaries and source builds
+
 Verify the SHA-256 checksum before placing the executable in a directory on your PATH.
 
 - On Linux x86_64 or ARM64, choose the statically linked glibc build for your CPU. Rename it to `zipdupes` and give it execute permission.

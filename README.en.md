@@ -28,4 +28,4 @@ zipdupes compares files within A and across A and B. It protects B and skips com
 
 [View a saved plan](docs/usage.en.md#view-a-saved-plan) · [Select deletions by CSV](docs/usage.en.md#select-deletions-by-csv) · [NAS example](docs/usage.en.md#preview-deletions-on-a-nas) · [Comparison scope](docs/cli.en.md#choose-which-archives-to-compare) · [Results and precautions](docs/usage.en.md#reading-the-results) · [Commands and options](docs/cli.en.md)
 
-[Design](docs/design.en.md) · [Testing](docs/testing.en.md) · [Releases](docs/release.md#release-instructions) · [Changelog](CHANGELOG.md#changelog) · [MIT license](LICENSE)
+[Design](docs/design.en.md) · [Development and testing](docs/testing.en.md) · [Releases](docs/release.md#release-instructions) · [Changelog](CHANGELOG.md#changelog) · [MIT license](LICENSE)
