@@ -8,7 +8,7 @@ zipdupes 本体は MIT ライセンスです。配布時は実行ファイルと
 
 Rust stable（rust-docs を含む）、C コンパイラー、Python 3.10 以降を用意します。Linux では glibc のヘッダーと静的ライブラリ、Windows では Visual Studio Build Tools を使います。Windows GNU 版を作る場合は MinGW-w64 と静的 pthread ライブラリが必要です。
 
-リポジトリの `docs/testing.md` に従って試験し、`cargo audit` と `cargo deny list` で依存関係を確認します。CI（`.github/workflows/check.yml`）は Linux x86_64・ARM64 と Windows x86_64（MSVC）を対象とします。次は Linux x86_64 の例です。
+リポジトリの `docs/testing.md` に従って試験し、`cargo audit` と `cargo deny list` で依存関係を確認します。CI（`.github/workflows/check.yml`）は Linux x86_64・ARM64 と Windows x86_64（MSVC）を対象とします。`v<version>` 形式の版タグを push すると、CI が Cargo.toml の版との一致を確認し、3 対象の同梱物を zip にして GitHub Release に付けます。次は Linux x86_64 の例です。
 
 ```sh
 python3 tools/build.py x86_64-unknown-linux-gnu
@@ -27,6 +27,13 @@ python3 tools/package.py x86_64-unknown-linux-gnu target/x86_64-unknown-linux-gn
 ```
 
 出力先には新しいディレクトリを指定します。Windows MSVC 版では末尾の glibc を省きます。Windows GNU 版では同じ位置に MinGW-w64 と winpthreads のライセンスを集めたディレクトリを指定します。別の場所に展開して `sha256sum -c SHA256SUMS` と起動を確認します。実行試験を終えた対象だけを公開します。
+
+## GitHub Release への公開
+
+1. Cargo.toml の版を更新し、`cargo update --workspace` で Cargo.lock の版も更新して、CHANGELOG.md から未公開の表記を外します。
+2. 変更を commit して `v<version>` 形式の tag を付け、push します。
+3. CI の 3 対象がすべて成功すると、`zipdupes-<target>.zip` が 3 件付いた GitHub Release を公開します。タグと Cargo.toml の版が一致しなければ公開しません。既に公開済みの Release は上書きしません。再作成する場合は、元のタグ push の実行を特定し、再実行できること（元の実行から 30 日以内）を確認してから Release を削除し、再実行します。
+4. 公開した zip を別の場所に展開し、`sha256sum -c SHA256SUMS` と起動を確認します。
 
 ## Linux 版の再リンク
 
@@ -52,7 +59,7 @@ zipdupes uses the MIT license. Distribute the entire directory, including the ex
 
 Install stable Rust with rust-docs, a C compiler and Python 3.10 or later. Linux builds need glibc headers and static libraries. Use Visual Studio Build Tools for Windows MSVC builds. Windows GNU builds need MinGW-w64 and the static pthread library.
 
-Follow `docs/testing.en.md` in the repository. Check dependencies with `cargo audit` and `cargo deny list`. The CI workflow in `.github/workflows/check.yml` targets Linux x86_64, Linux ARM64 and Windows x86_64 (MSVC). These commands build and test the Linux x86_64 executable.
+Follow `docs/testing.en.md` in the repository. Check dependencies with `cargo audit` and `cargo deny list`. The CI workflow in `.github/workflows/check.yml` targets Linux x86_64, Linux ARM64 and Windows x86_64 (MSVC). When you push a version tag in `v<version>` form, CI checks that the tag matches the Cargo.toml version and attaches archives of all three packages to a GitHub Release. These commands build and test the Linux x86_64 executable.
 
 ```sh
 python3 tools/build.py x86_64-unknown-linux-gnu
@@ -71,6 +78,13 @@ python3 tools/package.py x86_64-unknown-linux-gnu target/x86_64-unknown-linux-gn
 ```
 
 Choose a new output directory. For Windows MSVC, omit the final glibc argument. For Windows GNU, replace it with the directory containing the MinGW-w64 and winpthreads licenses. Unpack the release in a new location, run `sha256sum -c SHA256SUMS` there and check that the executable starts. Publish only builds that pass their runtime tests.
+
+### Publish a GitHub Release
+
+1. Update the version in Cargo.toml, run `cargo update --workspace` to update the version in Cargo.lock, and remove the unreleased markers from CHANGELOG.md.
+2. Commit the change, create a `v<version>` tag, and push the tag.
+3. When all three CI targets succeed, CI publishes a GitHub Release with three archives named `zipdupes-<target>.zip`. It publishes nothing if the tag does not match the Cargo.toml version. It does not overwrite an already published release. To rebuild it, identify the original tag-push run and confirm that it can still be re-run (within 30 days of the original run) before you delete the release, then re-run it.
+4. Download a published archive, unpack it in a new location, and run `sha256sum -c SHA256SUMS` and a startup check.
 
 ### Relink on Linux
 

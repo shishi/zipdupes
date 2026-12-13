@@ -65,3 +65,67 @@ jobs:
         with:
           name: zipdupes-${{ matrix.target }}
           path: dist/
+  release:
+    needs: binaries
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    concurrency:
+      group: publish-release-${{ github.ref }}
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - id: version
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          cargo_version="$(python3 -c 'import pathlib, tomllib; print(tomllib.loads(pathlib.Path("Cargo.toml").read_text())["package"]["version"])')"
+          if [ "$version" != "$cargo_version" ]; then
+            echo "::error::Tag version $version does not match Cargo.toml version $cargo_version."
+            exit 1
+          fi
+          core="${version%%+*}"
+          prerelease=false
+          case "$core" in *-*) prerelease=true ;; esac
+          echo "prerelease=$prerelease" >> "$GITHUB_OUTPUT"
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: zipdupes-*
+          path: artifacts
+      - run: python3 tools/archive.py artifacts release
+      - run: |
+          if ! existing="$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases" 2>&1 | jq -r --arg tag "$GITHUB_REF_NAME" '.[] | select(.tag_name == $tag) | .draft')"; then
+            printf '%s\n' "$existing" >&2
+            exit 1
+          fi
+          if printf '%s\n' "$existing" | grep -qx 'false'; then
+            echo "::error::Release $GITHUB_REF_NAME is already published. Before deleting it to rebuild, confirm the original tag-push run can still be re-run (within 30 days)."
+            exit 1
+          fi
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+      - uses: softprops/action-gh-release@v3
+        with:
+          draft: true
+          files: release/*.zip
+          fail_on_unmatched_files: true
+          overwrite_files: true
+          generate_release_notes: true
+          prerelease: ${{ steps.version.outputs.prerelease }}
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      - run: |
+          expected="$(for f in release/*.zip; do basename "$f"; done | sort)"
+          actual="$(gh release view "$GITHUB_REF_NAME" --json assets --jq '.assets[].name' | sort)"
+          if [ "$expected" != "$actual" ]; then
+            echo "::error::Release assets do not match the three archives."
+            exit 1
+          fi
+          gh release edit "$GITHUB_REF_NAME" --draft=false --prerelease="$PRERELEASE"
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          PRERELEASE: ${{ steps.version.outputs.prerelease }}

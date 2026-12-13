@@ -16,7 +16,7 @@ nix profile add .
 
 ### 配布ファイルとソースからのインストール
 
-配布ファイルの SHA-256 を照合し、次の名前で PATH の通った場所に配置します。
+GitHub Release から OS と CPU に合う zip を取得して展開し、SHA256SUMS で SHA-256 を照合してから、次の名前で PATH の通った場所に配置します。
 
 - Linux x86_64・ARM64 では、CPU に合う glibc 静的リンク版を `zipdupes` として保存し、実行権限を付けます。
 - Windows x86_64 では、Windows 版を `zipdupes.exe` として保存します。

@@ -11,6 +11,7 @@
 - 削除・隔離・ハードリンク置換を対話画面で選べます。
 - `--modify-from` で比較範囲を絞り、検索結果や変更予定を CSV に出力できます。
 - 別ボリュームへの隔離は予行でも拒否します。対話画面には等価な書庫へのリンクを許可したかどうかを表示します。
+- CI が作る 3 対象の同梱物を、版タグの push で GitHub Release に公開します。
 
 ## Changelog
 
@@ -25,3 +26,4 @@
 - Choose deletion, quarantine, or hard link replacement in the interactive view.
 - Limit comparisons with `--modify-from` and export search results or planned actions as CSV.
 - Dry runs reject quarantine across volumes. The interactive view shows whether you allow hard links between equivalent archives.
+- Push a version tag to publish the three CI packages as a GitHub Release.

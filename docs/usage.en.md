@@ -16,7 +16,7 @@ To try zipdupes without installing it, run `nix run . -- A B` with your folders 
 
 ### Release binaries and source builds
 
-Verify the SHA-256 checksum before placing the executable in a directory on your PATH.
+Download the archive for your OS and CPU from the GitHub Release and unpack it. Verify the SHA-256 checksums with SHA256SUMS before placing the executable in a directory on your PATH.
 
 - On Linux x86_64 or ARM64, choose the statically linked glibc build for your CPU. Rename it to `zipdupes` and give it execute permission.
 - On Windows x86_64, rename the Windows executable to `zipdupes.exe`.
