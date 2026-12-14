@@ -4,7 +4,7 @@
 
 ## Search and modification
 
-`zipdupes [find] A [B ...]` scans the input directories recursively. If a directory has the same name as a command, specify `find` explicitly. Put options after the command name. Flags are off by default.
+`zipdupes [find] A [B ...]` scans the input directories recursively. To search a directory named after a command, use an explicit command such as `zipdupes find apply`. Global options can precede the command. Put the command first if you run `apply` or if a path has the same name as the command, as in `zipdupes apply --db state.db`. Flags are off by default.
 
 | Option | Description |
 |---|---|
@@ -64,7 +64,7 @@ Press `d` to delete, `h` to create hard links, or `v` to quarantine. Switching a
 
 ## View a saved plan
 
-`zipdupes show [--db PATH] [--format text|csv]` reads only pending operations from the database you used for the dry run. It skips archive verification and returns an error if the database holds no plan.
+`zipdupes show [--db PATH] [--format text|csv]` reads only pending operations from the database you used for the dry run. It skips archive verification. If the dry run found no targets, `show` reports `計画 0 件` (zero operations) and `show --format csv` prints only the header. Both commands succeed. If the database holds no plan, `show` returns an error.
 
 - `text` is the default. It shows the creation time in UTC and the action. It marks each input directory as modifiable or protected and lists the targets and archives to keep. The summary shows the pending count and estimated savings in logical and physical bytes. The creation time stays the same across batches. Older plans without a timestamp show `不明（旧版の計画）` (unknown).
 - `csv` writes only the [five dry-run columns](#save-a-csv-report). It omits the creation time and totals.
@@ -72,6 +72,8 @@ Press `d` to delete, `h` to create hard links, or `v` to quarantine. Switching a
 ## Apply a saved plan
 
 `zipdupes apply [--db PATH] [--csv PATH] [--dry-run]` rechecks the pending operations in the same database you used for `find --dry-run`. Use only a database you control. Without `--csv`, the command selects **all pending operations**. Without `--dry-run`, it makes the changes without prompting.
+
+For an empty plan, `apply --dry-run` reports zero operations and succeeds. `apply` returns an error because there is nothing to execute and keeps the plan.
 
 Each database holds one plan. When `find` opens the database with `--dry-run`, `--auto`, or `--interactive`, it discards the previous plan. Even if the new run fails or finds no targets, the old plan is gone. A regular search leaves it intact. A dry run that includes an operation requiring interactive confirmation (`PARTIAL` or `UNION_SUBSET`) saves no plan.
 

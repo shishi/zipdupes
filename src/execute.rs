@@ -206,9 +206,6 @@ impl Plan {
     }
 
     pub fn save(&self, db: &Db) -> Result<()> {
-        if self.operations.is_empty() {
-            return Ok(());
-        }
         if self
             .operations
             .iter()
@@ -342,11 +339,15 @@ impl Plan {
         let mut plan = Self::load(db)?;
         let mut selected = csv.map(|path| plan.select_csv(path)).transpose()?;
         if !dry {
+            ensure!(
+                selected.is_some() || !plan.operations.is_empty(),
+                "保存した計画の対象が 0 件です。show で計画を確認してください。"
+            );
             Self::clear(db)?;
         }
         if let Some(batch) = &mut selected {
             batch.run(db, dry, false)?;
-            if !dry {
+            if !dry && !plan.operations.is_empty() {
                 plan.refresh_remaining_links(batch)?;
                 plan.save(db)?;
             }

@@ -28,7 +28,7 @@ zipdupes find A B --modify-from A --action delete --auto
 
 ### ドライランで削除対象を確認する
 
-`--dry-run` は書庫を変更せず、削除計画を索引 DB に保存します。対象が 0 件なら計画は残りません。削除対象と残す書庫を `zipdupes-deletions.csv` で確認してください。既存の同名ファイルは上書きされます。警告と集計は端末に表示されます。
+`--dry-run` は書庫を変更せず、削除計画を索引 DB に保存します。対象が 0 件でも `zipdupes show` で結果を確認できます。削除対象と残す書庫を `zipdupes-deletions.csv` で確認してください。既存の同名ファイルは上書きされます。警告と集計は端末に表示されます。
 
 ```sh
 zipdupes find A B --modify-from A --action delete --dry-run --format csv --stats > zipdupes-deletions.csv

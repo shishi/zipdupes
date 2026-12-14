@@ -28,7 +28,7 @@ zipdupes find A B --modify-from A --action delete --auto
 
 ### Preview deletions with a dry run
 
-`--dry-run` leaves the archives untouched and saves the deletion plan in the index database. If there are no targets, no plan remains. Review the archives to delete and keep in `zipdupes-deletions.csv`. The shell overwrites this file if it exists. Warnings and statistics appear in the terminal.
+`--dry-run` leaves the archives untouched and saves the deletion plan in the index database. Use `zipdupes show` to check the result even when there are no targets. Review the archives to delete and keep in `zipdupes-deletions.csv`. The shell overwrites this file if it exists. Warnings and statistics appear in the terminal.
 
 ```sh
 zipdupes find A B --modify-from A --action delete --dry-run --format csv --stats > zipdupes-deletions.csv

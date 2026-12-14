@@ -30,7 +30,7 @@ Unless you specify `--db`, zipdupes uses the same SQLite file regardless of whic
 | Linux with `XDG_DATA_HOME` unset | `~/.local/share/zipdupes/index.sqlite3` |
 | Windows | `%LOCALAPPDATA%\zipdupes\index.sqlite3` |
 
-A normal search updates the index and leaves any saved plan intact. `find --dry-run` also saves the verified plan in the same database, even when you export the list with `--format csv`. It saves no plan if there are no targets or any operation requires interactive confirmation. With `find --no-db`, zipdupes keeps the index and plan in memory only.
+A normal search updates the index and leaves any saved plan intact. `find --dry-run` also saves the verified plan in the same database, even when you export the list with `--format csv`. If there are no targets, it saves an empty plan so `show` can report the result. It saves no plan if any operation requires interactive confirmation. With `find --no-db`, zipdupes keeps the index and plan in memory only.
 
 **With no arguments, `zipdupes apply` reads the plan from the default database and runs all remaining operations without prompting.** It does not read a CSV file. If you used `--db PATH` for the dry run, specify the same file for `show` and `apply`. Use `zipdupes show` to check the targets before you proceed.
 

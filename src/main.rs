@@ -234,26 +234,27 @@ fn main() -> std::process::ExitCode {
 }
 fn run() -> Result<()> {
     let mut args: Vec<_> = std::env::args_os().collect();
-    if args.get(1).is_some_and(|x| {
-        !matches!(
-            x.to_str(),
-            Some(
-                "find"
-                    | "scan"
-                    | "verify"
-                    | "baseline"
-                    | "db"
-                    | "show"
-                    | "apply"
-                    | "help"
-                    | "-h"
-                    | "--help"
-                    | "-V"
-                    | "--version"
-            )
-        )
-    }) {
-        args.insert(1, "find".into());
+    let mut tokens = args.iter().enumerate().skip(1);
+    while let Some((index, arg)) = tokens.next() {
+        match arg.to_string_lossy().as_ref() {
+            "--db" | "--threads" => {
+                tokens.next();
+            }
+            "--no-db" | "--stats" => {}
+            s if s.starts_with("--db=") || s.starts_with("--threads=") => {}
+            "-h" | "--help" | "-V" | "--version" => break,
+            s if s == "help" || Command::has_subcommand(s) => {
+                ensure!(
+                    index == 1 || (s != "apply" && !std::path::Path::new(s).try_exists()?),
+                    "共通オプションの後に {s} は指定できません。オプションと値をすべて残し、コマンドなら {s} を先頭に移してください。パスなら find {s} の後にオプションを置いてください。"
+                );
+                break;
+            }
+            _ => {
+                args.insert(1, "find".into());
+                break;
+            }
+        }
     }
     let cli = Cli::parse_from(args);
     ctrlc::set_handler(|| CANCEL.store(true, Ordering::Relaxed))?;
