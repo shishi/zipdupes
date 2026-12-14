@@ -106,6 +106,8 @@ enum Command {
         "同じ DB の最新の予行結果を再検証して実行します"
     ))]
     Apply {
+        #[command(flatten)]
+        cleanup: Cleanup,
         #[arg(
             long,
             value_name = "PATH",
@@ -180,7 +182,16 @@ fn csv_delete_scope() -> &'static str {
 }
 
 #[derive(Args)]
+struct Cleanup {
+    #[arg(long, action = clap::ArgAction::Set, num_args = 0..=1, default_missing_value = "true", require_equals = true,
+        help = tr("Remove parent directories emptied by deletion, keeping input roots", "削除で空になった親フォルダーを削除します。入力ルートは残します"))]
+    remove_empty_dirs: bool,
+}
+
+#[derive(Args)]
 struct Find {
+    #[command(flatten)]
+    cleanup: Cleanup,
     #[command(flatten)]
     input: Input,
     #[command(flatten)]
@@ -412,8 +423,12 @@ fn run() -> Result<()> {
             return Ok(());
         }
         Command::Show { .. } => unreachable!(),
-        Command::Apply { csv, dry_run } => {
-            return Plan::apply(&db, csv.as_deref(), *dry_run);
+        Command::Apply {
+            csv,
+            dry_run,
+            cleanup,
+        } => {
+            return Plan::apply(&db, csv.as_deref(), *dry_run, cleanup.remove_empty_dirs);
         }
         Command::Find(f) => (&f.input, false),
         Command::Scan(i) => (i, false),
@@ -796,7 +811,7 @@ fn find(
                 .as_deref()
                 .filter(|_| action == Action::Quarantine),
         )?;
-        p.run(db, f.dry_run, f.interactive)?;
+        p.run(db, f.dry_run, f.interactive, f.cleanup.remove_empty_dirs)?;
         if plan_list {
             p.write_csv(&mut csv)?;
             count = choices.len() as u64;

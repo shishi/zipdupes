@@ -258,16 +258,47 @@ fn file_id(handle: HANDLE) -> Result<FILE_ID_INFO> {
     Ok(info)
 }
 
+#[cfg(not(windows))]
+pub fn open_directory(dir: &Path) -> std::io::Result<std::fs::File> {
+    std::fs::File::open(dir)
+}
+
+#[cfg(target_os = "linux")]
+pub fn same_directory(original: &std::fs::File, dir: &Path) -> Result<bool> {
+    let before = original.metadata()?;
+    let now = checked_meta(dir)?;
+    Ok(before.dev() == now.dev() && before.ino() == now.ino())
+}
+
+#[cfg(not(any(target_os = "linux", windows)))]
+pub fn same_directory(_: &std::fs::File, _: &Path) -> Result<bool> {
+    Ok(false)
+}
+
 #[cfg(windows)]
-pub fn volume_prefix(dir: &Path) -> Result<String> {
+pub fn open_directory(dir: &Path) -> std::io::Result<std::fs::File> {
     use std::os::windows::fs::OpenOptionsExt;
     use windows_sys::Win32::Storage::FileSystem::{
         FILE_FLAG_BACKUP_SEMANTICS, FILE_READ_ATTRIBUTES,
     };
-    let file = std::fs::OpenOptions::new()
+    std::fs::OpenOptions::new()
         .access_mode(FILE_READ_ATTRIBUTES)
         .custom_flags(FILE_FLAG_BACKUP_SEMANTICS)
-        .open(dir)?;
+        .open(dir)
+}
+
+#[cfg(windows)]
+pub fn same_directory(original: &std::fs::File, dir: &Path) -> Result<bool> {
+    let before = file_id(original.as_raw_handle())?;
+    let current = open_directory(dir)?;
+    let now = file_id(current.as_raw_handle())?;
+    Ok(before.VolumeSerialNumber == now.VolumeSerialNumber
+        && before.FileId.Identifier == now.FileId.Identifier)
+}
+
+#[cfg(windows)]
+pub fn volume_prefix(dir: &Path) -> Result<String> {
+    let file = open_directory(dir)?;
     let id = file_id(file.as_raw_handle())?;
     Ok(format!("{:x}:", id.VolumeSerialNumber))
 }

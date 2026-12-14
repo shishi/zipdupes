@@ -67,3 +67,6 @@ keep = "first"
 # 隔離先です。この設定だけでは隔離を有効にしません。使う場合は同一ボリューム上の既存フォルダーの絶対パスにします。
 # Quarantine directory. This setting alone does not enable quarantine. Use an absolute path to an existing folder on the same volume.
 quarantine_dir = ""
+# 削除で空になった親フォルダーも削除する場合は true にします。入力ルートは残します。
+# Set to true to remove parent directories emptied by deletion. Input roots are kept.
+remove_empty_dirs = false

@@ -33,6 +33,7 @@ The recommended template is [zipdupes.toml in the repository root](../zipdupes.t
 | `verification.mode` | Verification during searches. Values are `metadata`, `on-delete`, and `full`. The default is `on-delete`. | `--verification` |
 | `operation.keep` | Priority for the archive to keep. Values are `first`, `smallest`, `largest`, `oldest`, and `newest`. The default is `first`. | `--keep` |
 | `operation.quarantine_dir` | Quarantine directory. Leave empty or use an absolute path to an existing folder. | `--quarantine-dir` |
+| `operation.remove_empty_dirs` | Remove parent directories emptied by archive deletion. Off by default. | `--remove-empty-dirs` |
 
 If you change `database.path`, the next run uses a different database. `show` and `apply` must read the same database as the dry run. Keep the setting unchanged while a plan remains. Or pass the same path with `--db`. `--db` and `--no-db` take precedence over `database.path`.
 
@@ -67,6 +68,7 @@ The display language does not affect CSV, JSON, or JSONL output. CSV headers and
 | `--quarantine-dir DIR` | Set the destination with this option or `operation.quarantine_dir`. Specify an existing directory on the same volume. A name conflict stops the operation. |
 | `--allow-equivalent-hardlinks` | Allow hard link replacement when only the contents match. The archive you keep determines entry names, attributes, and other metadata. |
 | `--interactive` | Select and confirm changes in the terminal. |
+| `--remove-empty-dirs` | For delete only, remove empty parents up to but excluding the nearest input root. |
 | `--auto` | Process all candidates that meet the protection and retention rules. |
 | `--dry-run` | Check changes without modifying archives. Update the index and save the verified plan in the database. |
 
@@ -114,7 +116,11 @@ Press `d` to delete, `h` to create hard links, or `v` to quarantine. Switching a
 
 ## Apply a saved plan
 
-`zipdupes apply [--db PATH] [--csv PATH] [--dry-run]` rechecks the pending operations in the same database you used for `find --dry-run`. Use only a database you control. Without `--csv`, the command selects **all pending operations**. Without `--dry-run`, it makes the changes without prompting.
+Use `zipdupes apply --remove-empty-dirs` to remove directories emptied by a deletion. The same option works with `find --action delete` in automatic and interactive mode. zipdupes stops at a nonempty directory or an input root. It skips unrelated empty directories, quarantine moves and hard-link replacements.
+
+A dry run leaves directories intact and does not store this option in the plan. `apply` uses the settings and options in effect when you run it, including with `--csv`. Use `--remove-empty-dirs=false` to keep directories for one run.
+
+`zipdupes apply [--db PATH] [--csv PATH] [--dry-run] [--remove-empty-dirs]` rechecks the pending operations in the same database you used for `find --dry-run`. Use only a database you control. Without `--csv`, the command selects **all pending operations**. Without `--dry-run`, it makes the changes without prompting.
 
 For an empty plan, `apply --dry-run` reports zero operations and succeeds. `apply` returns an error because there is nothing to execute and keeps the plan.
 

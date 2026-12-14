@@ -13,7 +13,8 @@ fn csv_deletes_only_selected_preview_rows_in_batches() {
         .unwrap();
     zip.write_all(b"same").unwrap();
     zip.finish().unwrap();
-    let one = root.join("b,copy.zip");
+    fs::create_dir(root.join("batch")).unwrap();
+    let one = root.join("batch/b,copy.zip");
     let two = root.join("c.zip");
     fs::copy(&keeper, &one).unwrap();
     fs::hard_link(&one, &two).unwrap();
@@ -58,7 +59,7 @@ fn csv_deletes_only_selected_preview_rows_in_batches() {
     assert_eq!(lines.len(), 3);
     let first = lines.iter().find(|s| s.contains("b,copy.zip")).unwrap();
     let second = lines.iter().find(|s| s.contains("c.zip")).unwrap();
-    let apply = ["apply", "--csv", "batch.csv"];
+    let apply = ["apply", "--csv", "batch.csv", "--remove-empty-dirs"];
     let csv = root.join("batch.csv");
     for invalid in [
         first.to_string(),
@@ -73,10 +74,20 @@ fn csv_deletes_only_selected_preview_rows_in_batches() {
     fs::write(&csv, format!("{}\n", lines[0])).unwrap();
     run(&apply, false);
     fs::write(&csv, format!("{}\n{first}\n", lines[0])).unwrap();
-    run(&["apply", "--csv", "batch.csv", "--dry-run"], true);
+    run(
+        &[
+            "apply",
+            "--csv",
+            "batch.csv",
+            "--dry-run",
+            "--remove-empty-dirs",
+        ],
+        true,
+    );
     assert!(one.exists() && two.exists());
     run(&apply, true);
     assert!(!one.exists() && two.exists() && keeper.exists());
+    assert!(!root.join("batch").exists());
     run(&apply, false);
     let remaining = run(&["show"], true);
     assert!(remaining.contains(created) && remaining.contains("Planned operations: 1"));

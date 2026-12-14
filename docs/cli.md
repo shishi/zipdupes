@@ -33,6 +33,7 @@ Windows では既定の `index.sqlite3` と同じフォルダーの `zipdupes.to
 | `verification.mode` | 検索時の検証方法。`metadata`・`on-delete`・`full`。既定は `on-delete` | `--verification` |
 | `operation.keep` | 残す書庫の優先条件。`first`・`smallest`・`largest`・`oldest`・`newest`。既定は `first` | `--keep` |
 | `operation.quarantine_dir` | 隔離先。空欄または絶対パス。既存フォルダーを指定します | `--quarantine-dir` |
+| `operation.remove_empty_dirs` | 書庫の削除で空になった親フォルダーを削除するかどうか。既定は無効 | `--remove-empty-dirs` |
 
 `database.path` を変えると、次回起動から別の DB を使います。`show` と `apply` は予行と同じ DB を読む必要があります。計画が残っている間は設定を変えないか、`--db` で同じパスを明示してください。`--db` と `--no-db` は `database.path` より優先します。
 
@@ -67,6 +68,7 @@ Windows では既定の `index.sqlite3` と同じフォルダーの `zipdupes.to
 | `--quarantine-dir DIR` | 隔離先はこのオプションか `operation.quarantine_dir` で指定。同一ボリュームの既存ディレクトリ。同名があれば停止 |
 | `--allow-equivalent-hardlinks` | 内容一致でも置換を許可。内部名・属性などは保存側のものになる |
 | `--interactive` | 端末で選択して確認 |
+| `--remove-empty-dirs` | 削除で空になった親フォルダーを順に削除。最も近い入力ルートは残す |
 | `--auto` | 保護範囲と保存条件を満たす候補を一括処理 |
 | `--dry-run` | 書庫を変更せずに検証し、索引を更新して計画を DB に保存 |
 
@@ -112,7 +114,11 @@ d で削除、h でリンク、v で隔離を選びます。切り替えても�
 
 ## 保存した計画を実行する
 
-`zipdupes apply [--db PATH] [--csv PATH] [--dry-run]` は、`find --dry-run` と同じ DB に残る操作を再検証します。自分で管理する DB だけを使ってください。`--csv` を省くと**残りの全件**が対象です。`--dry-run` を省くと確認なしで実行します。
+書庫の削除で空になったフォルダーも削除するには `zipdupes apply --remove-empty-dirs` を実行します。`find --action delete` の自動実行と対話操作でも指定できます。親を順にたどり、中身が残るフォルダーか入力ルートに着いたら止まります。もともと空だった別のフォルダーは残します。隔離とハードリンク置換は対象外です。
+
+予行ではフォルダーを削除せず、この指定も計画に保存しません。`apply` は CSV で対象を絞る場合も含め、実行時の設定とオプションを使います。今回だけフォルダーを残すには `--remove-empty-dirs=false` を指定します。
+
+`zipdupes apply [--db PATH] [--csv PATH] [--dry-run] [--remove-empty-dirs]` は、`find --dry-run` と同じ DB に残る操作を再検証します。自分で管理する DB だけを使ってください。`--csv` を省くと**残りの全件**が対象です。`--dry-run` を省くと確認なしで実行します。
 
 計画が 0 件の場合、`apply --dry-run` は 0 件と表示して正常終了します。`apply` は実行対象がないことをエラーで知らせ、計画を残します。
 

@@ -31,11 +31,12 @@ pub enum Key {
     Verification,
     Keep,
     QuarantineDir,
+    RemoveEmptyDirs,
 }
 
 use Key::*;
 
-const KEYS: [Key; 15] = [
+const KEYS: [Key; 16] = [
     Lang,
     Sort,
     Stats,
@@ -51,6 +52,7 @@ const KEYS: [Key; 15] = [
     Verification,
     Keep,
     QuarantineDir,
+    RemoveEmptyDirs,
 ];
 
 impl Key {
@@ -71,6 +73,7 @@ impl Key {
             Verification => ("verification", "mode"),
             Keep => ("operation", "keep"),
             QuarantineDir => ("operation", "quarantine_dir"),
+            RemoveEmptyDirs => ("operation", "remove_empty_dirs"),
         }
     }
 
@@ -88,9 +91,8 @@ impl Key {
             Sort => &["path", "size", "kind"],
             Verification => &["metadata", "on-delete", "full"],
             Keep => &["first", "smallest", "largest", "oldest", "newest"],
-            Stats | Extensionless | IncludeHardlinks | NoPartial | UnionCoverage => {
-                &["false", "true"]
-            }
+            Stats | Extensionless | IncludeHardlinks | NoPartial | UnionCoverage
+            | RemoveEmptyDirs => &["false", "true"],
             DbPath | Threads | MinCommon | MinOverlap | MinJaccard | QuarantineDir => &[],
         }
     }
@@ -112,7 +114,8 @@ impl Key {
                 item.as_float().is_some_and(|n| (0.0..=1.0).contains(&n))
                     || matches!(item.as_integer(), Some(0 | 1))
             }
-            Stats | Extensionless | IncludeHardlinks | NoPartial | UnionCoverage => item.is_bool(),
+            Stats | Extensionless | IncludeHardlinks | NoPartial | UnionCoverage
+            | RemoveEmptyDirs => item.is_bool(),
             _ => item.as_str().is_some_and(|s| self.choices().contains(&s)),
         };
         ensure!(

@@ -641,3 +641,67 @@ fn planning_hashes_a_unique_size_keeper_once_before_revalidation() {
         3 * keeper.metadata().unwrap().len() + 2 * dir.join("b.zip").metadata().unwrap().len()
     );
 }
+
+#[test]
+fn remove_empty_dirs_only_prunes_deleted_archives_up_to_the_input_root() {
+    for (setting, flag, removed) in [
+        (false, None, false),
+        (false, Some("--remove-empty-dirs"), true),
+        (true, None, true),
+        (true, Some("--remove-empty-dirs=false"), false),
+    ] {
+        let temp = tempfile::tempdir().unwrap();
+        let dir = temp.path();
+        for path in [
+            "keep",
+            "input/a/b",
+            "input/unrelated",
+            "input/other",
+            "input/nested",
+        ] {
+            fs::create_dir_all(dir.join(path)).unwrap();
+        }
+        zip(&dir.join("keep/a.zip"), &[("file", "same")]);
+        for path in ["input/a/b", "input/other", "input/nested"] {
+            fs::copy(dir.join("keep/a.zip"), dir.join(path).join("copy.zip")).unwrap();
+        }
+        fs::write(dir.join("input/other/.hidden"), b"keep").unwrap();
+        if setting {
+            fs::create_dir(dir.join("zipdupes")).unwrap();
+            fs::write(
+                dir.join("zipdupes/zipdupes.toml"),
+                "[operation]\nremove_empty_dirs = true\n",
+            )
+            .unwrap();
+        }
+        let out = common::zipdupes(dir)
+            .args([
+                "find",
+                "keep",
+                "input",
+                "input/nested",
+                "--modify-from",
+                "input",
+                "--modify-from",
+                "input/nested",
+                "--action",
+                "delete",
+                "--auto",
+                "--no-db",
+            ])
+            .args(flag)
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        assert!(!dir.join("input/a/b/copy.zip").exists());
+        assert_eq!(dir.join("input/a").exists(), !removed);
+        assert!(dir.join("input/unrelated").is_dir());
+        assert!(dir.join("input/other/.hidden").is_file());
+        assert!(dir.join("input/nested").is_dir());
+        assert!(!dir.join("input/nested/copy.zip").exists());
+    }
+}

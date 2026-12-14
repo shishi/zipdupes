@@ -398,7 +398,7 @@ impl Plan {
         Ok(plan)
     }
 
-    pub fn apply(db: &Db, csv: Option<&Path>, dry: bool) -> Result<()> {
+    pub fn apply(db: &Db, csv: Option<&Path>, dry: bool, remove_empty_dirs: bool) -> Result<()> {
         let mut plan = Self::load(db)?;
         let mut selected = csv.map(|path| plan.select_csv(path)).transpose()?;
         if !dry {
@@ -412,13 +412,13 @@ impl Plan {
             Self::clear(db)?;
         }
         if let Some(batch) = &mut selected {
-            batch.run(db, dry, false)?;
+            batch.run(db, dry, false, remove_empty_dirs)?;
             if !dry && !plan.operations.is_empty() {
                 plan.refresh_remaining_links(batch)?;
                 plan.save(db)?;
             }
         } else {
-            plan.run(db, dry, false)?;
+            plan.run(db, dry, false, remove_empty_dirs)?;
         }
         Ok(())
     }
@@ -514,7 +514,13 @@ impl Plan {
         Ok(())
     }
 
-    pub fn run(&mut self, db: &Db, dry: bool, interactive: bool) -> Result<()> {
+    pub fn run(
+        &mut self,
+        db: &Db,
+        dry: bool,
+        interactive: bool,
+        remove_empty_dirs: bool,
+    ) -> Result<()> {
         let roots: Vec<_> = self.roots.iter().map(|p| decode(p)).collect();
         ensure!(
             crate::scan::roots(&roots)? == roots,
@@ -719,6 +725,11 @@ impl Plan {
             for s in &op.keepers {
                 s.validate(&updates)?;
             }
+            let parents = if remove_empty_dirs && self.action == Action::Delete {
+                parent_directories(&p, &roots)
+            } else {
+                Vec::new()
+            };
             op.target.validate(&updates)?;
             check()?;
             let old = os::stamp(&p)?;
@@ -784,6 +795,7 @@ impl Plan {
                     None
                 },
             )?;
+            remove_empty_parents(parents);
             if old.links > 1 {
                 for s in self
                     .operations
@@ -805,6 +817,55 @@ impl Plan {
         Ok(())
     }
 }
+
+fn parent_directories<'a>(target: &'a Path, roots: &[PathBuf]) -> Vec<(&'a Path, fs::File)> {
+    target
+        .ancestors()
+        .skip(1)
+        .take_while(|dir| !roots.iter().any(|root| root.starts_with(dir)))
+        .map_while(|dir| os::open_directory(dir).ok().map(|handle| (dir, handle)))
+        .collect()
+}
+
+fn remove_empty_parents(parents: Vec<(&Path, fs::File)>) {
+    for (dir, original) in parents {
+        if !canonical(dir).is_ok_and(|path| path == dir)
+            || !os::same_directory(&original, dir).unwrap_or(false)
+        {
+            break;
+        }
+        match fs::remove_dir(dir) {
+            Ok(()) => eprintln!(
+                "{}",
+                trf!(
+                    "Removed empty directory: {}",
+                    "空のフォルダーを削除しました: {}",
+                    dir.display()
+                )
+            ),
+            Err(e)
+                if matches!(
+                    e.kind(),
+                    io::ErrorKind::DirectoryNotEmpty | io::ErrorKind::NotFound
+                ) =>
+            {
+                break;
+            }
+            Err(e) => {
+                eprintln!(
+                    "{}",
+                    trf!(
+                        "Could not remove directory {}: {e}",
+                        "フォルダーを削除できませんでした {}: {e}",
+                        dir.display()
+                    )
+                );
+                break;
+            }
+        }
+    }
+}
+
 #[derive(Default)]
 struct KeeperCheck {
     remaining: usize,
@@ -943,4 +1004,25 @@ fn verify(
         )
     );
     Ok(true)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cleanup_preserves_a_replacement_directory() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().canonicalize().unwrap();
+        let parent = root.join("parent");
+        let file = parent.join("copy.zip");
+        fs::create_dir(&parent).unwrap();
+        fs::write(&file, b"").unwrap();
+        let parents = parent_directories(&file, std::slice::from_ref(&root));
+        fs::remove_file(&file).unwrap();
+        fs::rename(&parent, root.join("moved")).unwrap();
+        fs::create_dir(&parent).unwrap();
+        remove_empty_parents(parents);
+        assert!(parent.is_dir());
+    }
 }
