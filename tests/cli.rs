@@ -276,13 +276,25 @@ fn csv_delete_plan_skips_partial_only_archives_unless_full() {
         )
     };
     let (plan, log) = run("on-delete");
+    assert_eq!(log.matches("--verification full").count(), 1, "{log}");
+    assert!(log.contains("完全一致・内容一致・包含"), "{log}");
+    assert!(log.contains("破損していても警告は出ません"), "{log}");
     assert_eq!(stats(&log)["expanded"], 2);
     assert_eq!(stats(&log)["candidates"], 3);
     assert_eq!(stats(&log)["paths"], 3);
     let (full, log) = run("full");
+    assert!(!log.contains("--verification full"), "{log}");
     assert_eq!(stats(&log)["expanded"], 4);
     assert_eq!(stats_results(&log), 1);
     assert_eq!(plan, full);
+}
+
+#[test]
+fn find_help_explains_csv_verification_limits() {
+    let dir = tempfile::tempdir().unwrap();
+    let (help, _) = run_success(dir.path(), &["find", "--help"]);
+    assert!(help.contains("破損していても警告は出ません"));
+    assert!(help.contains("--verification full"));
 }
 
 fn list_path(p: &Path) -> String {

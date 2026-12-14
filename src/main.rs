@@ -129,6 +129,11 @@ enum Verification {
     OnDelete,
     Full,
 }
+
+const CSV_DELETE_SCOPE: &str = "CSV の削除予行では、通常は完全一致・内容一致・包含の可能性がある組だけを展開して検証します。\
+    展開しない書庫の内部ファイルが破損していても警告は出ません。\
+    部分重複の候補も検証するには --verification full を指定してください。";
+
 #[derive(Args)]
 struct Find {
     #[command(flatten)]
@@ -137,7 +142,7 @@ struct Find {
     filters: Filters,
     #[arg(long, default_value = "text")]
     format: Format,
-    #[arg(long, default_value = "on-delete")]
+    #[arg(long, default_value = "on-delete", help = CSV_DELETE_SCOPE)]
     verification: Verification,
     #[arg(long, visible_alias = "delete-from")]
     modify_from: Vec<PathBuf>,
@@ -449,6 +454,7 @@ fn deepen_find(
     filters.min_overlap = 0.;
     filters.min_jaccard = 0.;
     if plan_only {
+        eprintln!("{CSV_DELETE_SCOPE}");
         filters.ignore_multiplicity = false;
         filters.union_coverage = false;
         filters.include_hardlinks = false;
