@@ -65,9 +65,11 @@ Before each change, zipdupes rereads both archives and checks their identities, 
 
 Hard links share data and attributes. Editing either path affects both. If you allow links between equivalent archives, the target also takes on the other archive’s internal names, layout and compression method. The link count and change time of the archive you keep also change.
 
-Before replacing any files, zipdupes checks the parent directories and attributes of all pairs. A dry run creates no links. Share restrictions or link count limits can still prevent creation during execution. On Windows, if the volume reports its capabilities, zipdupes rejects read-only volumes and volumes that do not report hard link support during the dry run. If the volume information is unavailable, zipdupes checks both archives’ data streams directly and stops if it cannot verify them.
+Before replacing any files, zipdupes checks the parent directories and attributes of all pairs. A dry run creates no links. Share restrictions or link count limits can still prevent creation during execution.
 
-If an SMB share does not let zipdupes verify that the temporary link points to the archive you keep, it stops before replacement. It reports the path of any unverified temporary link it leaves behind on standard error.
+On Windows, zipdupes rejects volumes marked read-only and local volumes that do not report hard link support during the dry run. Some SMB shares allow hard links without reporting support. If the volume information is unavailable, zipdupes checks both archives’ data streams directly and stops if it cannot verify them.
+
+Windows can still report a link count of one after creating a temporary link on an SMB share. If the file ID and attributes remain unchanged and match the temporary link, zipdupes reads the entire archive through the link to verify its hash. It stops before replacement if it cannot verify the file identity or contents. It reports the path of any unverified temporary link it leaves behind on standard error.
 
 After an error, check the reported paths and any completed replacements before running another dry run. Completed replacements remain in place. No later operations run.
 

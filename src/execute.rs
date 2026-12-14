@@ -798,12 +798,20 @@ impl Plan {
                     })?;
                     let replace = (|| -> Result<()> {
                         let now = os::stamp(&k)?;
-                        ensure!(
+                        let verified = if now.links == 1 && now == before && os::is_unc(&k) {
+                            os::stamp(t)? == now
+                                && archive::hash(t)? == op.keepers[0].hash
+                                && os::stamp(t)? == now
+                                && os::stamp(&k)? == now
+                        } else {
                             now.id == before.id
                                 && now.modified == before.modified
                                 && now.size == before.size
                                 && now.links == before.links + 1
-                                && os::stamp(t)? == now,
+                                && os::stamp(t)? == now
+                        };
+                        ensure!(
+                            verified,
                             tr(
                                 "The temporary link does not match the archive to keep",
                                 "一時リンクが一致しません"

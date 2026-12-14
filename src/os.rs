@@ -3,6 +3,16 @@ use crate::model::*;
 use anyhow::{Context, Result, bail};
 use std::path::Path;
 
+pub fn is_unc(path: &Path) -> bool {
+    use std::path::{Component, Prefix};
+    cfg!(windows)
+        && matches!(
+            path.components().next(),
+            Some(Component::Prefix(prefix))
+                if matches!(prefix.kind(), Prefix::UNC(..) | Prefix::VerbatimUNC(..))
+        )
+}
+
 pub fn is_link(meta: &std::fs::Metadata) -> bool {
     #[cfg(windows)]
     if meta.file_attributes() & REPARSE_POINT != 0 {
@@ -478,7 +488,7 @@ pub fn compatible(a: &Path, b: &Path) -> Result<()> {
                 "ボリュームが読み取り専用です"
             ));
         }
-        if flags & FILE_SUPPORTS_HARD_LINKS == 0 {
+        if flags & FILE_SUPPORTS_HARD_LINKS == 0 && !is_unc(a) {
             bail!(tr(
                 "The volume does not report hard link support",
                 "ボリュームがハードリンク対応を報告していません"
