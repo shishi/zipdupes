@@ -2,23 +2,45 @@
 
 [日本語](cli.md)
 
-## Display language
+## Settings
 
-The global option `--lang ja` (Japanese) or `--lang en` (English) overrides the saved language for one run. For example, `zipdupes --lang ja --help` shows command descriptions in Japanese. With no option or saved preference, zipdupes uses English regardless of the system language.
+If the file has a syntax error or an invalid value for a known setting, edit the file directly. To avoid using the wrong database, zipdupes allows only help and version requests until you fix the error.
 
-Press `l` (lowercase L) in the interactive list to switch languages and save your choice.
+Run `zipdupes settings` or press `p` in the interactive list to [edit preferences](usage.en.md#change-settings). Changes take effect on the next run.
 
-- On Windows, zipdupes saves the setting in `%APPDATA%\zipdupes\zipdupes.ini`.
-- On Linux, it uses `~/.config/zipdupes/zipdupes.ini`. If `XDG_CONFIG_HOME` is an absolute path, it uses `$XDG_CONFIG_HOME/zipdupes/zipdupes.ini` instead.
+Command-line options override saved settings, which override the defaults below. To turn off a saved flag for one run, use the equals sign, as in `--stats=false`.
 
-You can also edit the file directly. Save it as UTF-8. This example selects Japanese. Replace `ja` with `en` for English.
+The settings file is `zipdupes.toml` in the user settings directory. On Windows, the path is `%APPDATA%\zipdupes\zipdupes.toml`. On Linux, the path is `~/.config/zipdupes/zipdupes.toml`. If `XDG_CONFIG_HOME` is an absolute path, zipdupes uses `$XDG_CONFIG_HOME/zipdupes/zipdupes.toml` instead. Save the file as UTF-8 if you edit it directly.
 
-```ini
-[display]
-lang=ja
-```
+If `zipdupes.toml` does not exist, zipdupes inherits only `[display] lang` from the old `zipdupes.ini` file. The old file remains unchanged.
 
-If saving fails, the current screen still switches languages. Check the error shown in the list. zipdupes reads symbolic links to settings files but does not replace them.
+The recommended template is [zipdupes.toml in the repository root](../zipdupes.toml). Copy the values you need into your settings file. zipdupes does not read a `zipdupes.toml` file from the current directory automatically. Use single quotes for paths. For example, write `path = 'C:\Data\zipdupes\index.sqlite3'`.
+
+Press `l` (lowercase L) in the interactive list to switch the display language and save it immediately. If saving fails, the current screen still switches. Check the error shown in the list.
+
+| Setting | Meaning and values | Corresponding option |
+|---|---|---|
+| `display.lang` | Display language. Use `en` for English or `ja` for Japanese. The default is `en`. | `--lang en` or `--lang ja` |
+| `display.sort` | Initial order in the interactive list. Values are `path`, `size` (largest first), and `kind`. The default is `path`. | `find --sort` |
+| `display.stats` | Write statistics to standard error. The default is off. | `--stats` |
+| `database.path` | Index database. Leave empty for the default database. Use an absolute local path otherwise. | `--db` or `--no-db` |
+| `performance.threads` | Thread count. `auto` uses the smaller of the available CPU count and 8. Use a positive integer without quotes for a fixed count. | `--threads` |
+| `search.extensionless` | Search for ZIP files without extensions. The default is off. | `--extensionless` |
+| `search.include_hardlinks` | Show other paths to the same file. The default is off. | `--include-hardlinks` |
+| `search.no_partial` | Hide partial matches. The default is off. | `--no-partial` |
+| `search.union_coverage` | Check whether several archives together cover another archive. The default is off. | `--union-coverage` |
+| `search.min_common` | Minimum number of common entries. The default is 1. | `--min-common` |
+| `search.min_overlap` | Minimum for the larger coverage ratio. The range is 0 to 1. The default is 0. | `--min-overlap` |
+| `search.min_jaccard` | Minimum for shared entries divided by the union size. The range is 0 to 1. The default is 0. | `--min-jaccard` |
+| `verification.mode` | Verification during searches. Values are `metadata`, `on-delete`, and `full`. The default is `on-delete`. | `--verification` |
+| `operation.keep` | Priority for the archive to keep. Values are `first`, `smallest`, `largest`, `oldest`, and `newest`. The default is `first`. | `--keep` |
+| `operation.quarantine_dir` | Quarantine directory. Leave empty or use an absolute path to an existing folder. | `--quarantine-dir` |
+
+If you change `database.path`, the next run uses a different database. `show` and `apply` must read the same database as the dry run. Keep the setting unchanged while a plan remains. Or pass the same path with `--db`. `--db` and `--no-db` take precedence over `database.path`.
+
+Settings do not enable automatic execution (`--auto`), the roots allowed to change (`--modify-from`), the action (`--action`), or hard-link replacement for equivalent archives (`--allow-equivalent-hardlinks`). Specify these options on each run. The `operation.quarantine_dir` setting also does not enable quarantine. Choose `--action quarantine` at startup or press `v` in the interactive list.
+
+You can also select the display language with `--lang ja` for Japanese or `--lang en` for English. For example, `zipdupes --lang ja --help` shows command descriptions in Japanese. With no option or setting, zipdupes uses English regardless of the system language.
 
 In Japanese, `verify` also displays its results in Japanese. Use `--lang en` in scripts that read status codes such as `MODIFIED`.
 
@@ -26,7 +48,7 @@ The display language does not affect CSV, JSON, or JSONL output. CSV headers and
 
 ## Search and modification
 
-`zipdupes [find] A [B ...]` scans the input directories recursively. To search a directory named after a command, use an explicit command such as `zipdupes find apply`. Global options can precede the command. Put the command first if you run `apply` or if a path has the same name as the command, as in `zipdupes apply --db state.db`. Flags are off by default.
+`zipdupes [find] A [B ...]` scans the input directories recursively. To search a directory named after a command, use an explicit command such as `zipdupes find apply`. Global options can precede the command. Put the command first if you run `apply` or if a path has the same name as the command, as in `zipdupes apply --db state.db`. Options that correspond to a setting use the setting value when you omit them. Other flags stay off unless you specify them.
 
 | Option | Description |
 |---|---|
@@ -40,10 +62,11 @@ The display language does not affect CSV, JSON, or JSONL output. CSV headers and
 | `--min-jaccard R` | Minimum ratio of the number of common entries to the number of entries in the union. Accepts 0 to 1. Defaults to 0. |
 | `--verification MODE` | Both `metadata` and the default `on-delete` use the ZIP central directory for searches. `full` also compares candidate contents. All modes recheck archives before making changes. |
 | `--format FORMAT` | Defaults to `text`. Use `json` for an array, `jsonl` for one result per line, or `csv` (alias `list`) for CSV with a header. |
+| `--sort ORDER` | Initial order in the interactive list. Values are `path`, `size` (largest first), and `kind`. The default comes from `display.sort`. |
 | `--modify-from DIR` | Allow changes under this input root. Repeat for additional roots. You can also use `--delete-from`. Paths that also belong to a root you did not specify remain protected. |
 | `--keep POLICY` | The default, `first`, uses input order. `smallest` and `largest` use archive size. `oldest` and `newest` use modification time. Protected archives take priority. Input order breaks ties, followed by path order. |
 | `--action ACTION` | `delete` removes the target. `hardlink` replaces it with a hard link to the archive you keep. `quarantine` moves it to quarantine. |
-| `--quarantine-dir DIR` | Required for quarantine. Specify an existing directory on the same volume. A name conflict stops the operation. |
+| `--quarantine-dir DIR` | Set the destination with this option or `operation.quarantine_dir`. Specify an existing directory on the same volume. A name conflict stops the operation. |
 | `--allow-equivalent-hardlinks` | Allow hard link replacement when only the contents match. The archive you keep determines entry names, attributes, and other metadata. |
 | `--interactive` | Select and confirm changes in the terminal. |
 | `--auto` | Process all candidates that meet the protection and retention rules. |
@@ -82,7 +105,7 @@ The header appears even when there are no results. The `results` count in `--sta
 
 Use the arrow keys, `PageUp`, and `PageDown` to navigate, including to collapsed group headings. Scroll horizontally with `[` and `]`. Press `Tab` to expand or collapse a group and `s` to sort. Press `/` to search, `n` for the next match, and `N` for the previous match. All safe candidates start selected. Press `Space` to toggle one selection or `a` to toggle all safe candidates.
 
-Press `d` to delete, `h` to create hard links, or `v` to quarantine. Switching actions never adds candidates outside the original plan. Press `Enter` to review the changes, then `y` or `Enter` to confirm. Press `Esc` to go back or `q` in the list to cancel. For partial matches, review the list of unique files and type `DELETE` for each archive.
+Press `p` to open the settings screen. Press `d` to delete, `h` to create hard links, or `v` to quarantine. Switching actions never adds candidates outside the original plan. Press `Enter` to review the changes, then `y` or `Enter` to confirm. Press `Esc` to go back or `q` in the list to cancel. For partial matches, review the list of unique files and type `DELETE` for each archive.
 
 ## View a saved plan
 

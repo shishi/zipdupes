@@ -94,7 +94,11 @@ fn saved_language_applies_to_help_unless_overridden_for_one_run() {
     let dir = config.path().join("zipdupes");
     std::fs::create_dir(&dir).unwrap();
     let ini = dir.join("zipdupes.ini");
-    std::fs::write(&ini, "[display]\r\nlang = ja\r\n").unwrap();
+    std::fs::write(
+        &ini,
+        "[display]\r\nlang = ja\r\n[custom#name]\r\nverified=true\r\n",
+    )
+    .unwrap();
     let help = |args: &[&str]| {
         let out = common::zipdupes(config.path())
             .args(args)

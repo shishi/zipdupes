@@ -51,7 +51,7 @@ def sources(dest):
     with tempfile.TemporaryDirectory() as tmp:
         base = Path(tmp)
         (base / ".cargo").mkdir()
-        for name in ("Cargo.toml", "Cargo.lock", "LICENSE"):
+        for name in ("Cargo.toml", "Cargo.lock", "zipdupes.toml", "LICENSE"):
             shutil.copy(name, base)
         (base / "src").mkdir()
         for source in Path("src").glob("*.rs"):
@@ -71,7 +71,7 @@ def package(target, exe, out, runtime=None):
     out.mkdir()
     check_paths(exe, [Path.home(), Path.cwd()])
     shutil.copy(exe, out / ("zipdupes-" + target + exe.suffix))
-    for file in ("LICENSE", "CHANGELOG.md", "docs/release.md"):
+    for file in ("LICENSE", "CHANGELOG.md", "docs/release.md", "zipdupes.toml"):
         shutil.copy(file, out)
     licenses(target, out / "licenses")
     if "linux" in target:

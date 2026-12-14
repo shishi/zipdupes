@@ -18,11 +18,15 @@ For each starting archive, zipdupes sums shared entry counts and bytes per candi
 
 Candidate searches do not decompress entries. Full verification checks the size, CRC32, and BLAKE3 hash as it decompresses each entry. It never needs to store the entire decompressed file in memory or in a temporary file. Each archive can contain up to 1 million entries with a combined name length of up to 64 MiB. Full verification limits uncompressed data to 4 GiB per file and 8 GiB per archive. The index as a whole has no fixed memory limit. The concurrency setting limits how many archives zipdupes reads at once.
 
+## Settings
+
+zipdupes loads [user preferences](cli.en.md#settings) before opening the database. The current directory cannot supply defaults for a search. This keeps an input folder from redirecting the index or changing which archive to keep. Saving preferences from the list leaves the current plan and selections intact.
+
 ## Index and history
 
 ### Index database location and what `apply` runs
 
-Unless you specify `--db`, zipdupes uses the same SQLite file regardless of which folders you search.
+Unless you specify `--db` or set `database.path`, zipdupes uses the same SQLite file regardless of which folders you search.
 
 | Environment | Default path |
 |---|---|
@@ -32,7 +36,7 @@ Unless you specify `--db`, zipdupes uses the same SQLite file regardless of whic
 
 A normal search updates the index and leaves any saved plan intact. `find --dry-run` also saves the verified plan in the same database, even when you export the list with `--format csv`. If there are no targets, it saves an empty plan so `show` can report the result. It saves no plan if any operation requires interactive confirmation. With `find --no-db`, zipdupes keeps the index and plan in memory only.
 
-**With no arguments, `zipdupes apply` reads the plan from the default database and runs all remaining operations without prompting.** It does not read a CSV file. If you used `--db PATH` for the dry run, specify the same file for `show` and `apply`. Use `zipdupes show` to check the targets before you proceed.
+**With no arguments, `zipdupes apply` reads the plan from `database.path` or the default database if the setting is empty and runs all remaining operations without prompting.** It does not read a CSV file. If you used `--db PATH` for the dry run, specify the same file for `show` and `apply`. Use `zipdupes show` to check the targets before you proceed.
 
 `apply --csv PATH` selects only the rows in the CSV file from the saved deletion plan. zipdupes reads the permitted roots and verification hashes from the database, so a CSV file alone cannot replace a missing plan.
 

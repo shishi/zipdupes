@@ -36,7 +36,7 @@ zipdupes find A B --modify-from A --action delete --dry-run --format csv --stats
 
 ### 保存した削除計画を実行する（apply）
 
-`zipdupes apply` は [既定の索引 DB](docs/design.md#索引と履歴) に現在保存されている計画を使います。CSV は読みません。別のフォルダーでドライランをやり直すと、前の計画は失われます。
+`zipdupes apply` は [設定に応じた索引 DB](docs/design.md#索引と履歴) に現在保存されている計画を使います。CSV は読みません。別のフォルダーでドライランをやり直すと、前の計画は失われます。
 
 次のコマンドは書庫を削除せずに再検証します。表示された削除対象と残す書庫が、先ほどのドライランで確認したものと一致するか確かめてください。
 
@@ -50,6 +50,6 @@ zipdupes apply --dry-run
 zipdupes apply
 ```
 
-[保存した計画を確認する](docs/usage.md#保存した計画を確認する) · [CSV で選んだ書庫だけを削除する](docs/usage.md#csv-で削除対象を選ぶ) · [NAS での実行例](docs/usage.md#nas-で削除を予行する) · [比較範囲の指定](docs/cli.md#比較する範囲を指定する) · [結果の読み方と注意点](docs/usage.md#結果の読み方) · [全コマンドとオプション](docs/cli.md)
+[保存した計画を確認する](docs/usage.md#保存した計画を確認する) · [CSV で選んだ書庫だけを削除する](docs/usage.md#csv-で削除対象を選ぶ) · [NAS での実行例](docs/usage.md#nas-で削除を予行する) · [比較範囲の指定](docs/cli.md#比較する範囲を指定する) · [結果の読み方と注意点](docs/usage.md#結果の読み方) · [全コマンドとオプション](docs/cli.md) · [設定](docs/cli.md#設定)
 
 [設計](docs/design.md) · [開発環境とテスト](docs/testing.md) · [配布手順](docs/release.md) · [変更履歴](CHANGELOG.md) · [MIT ライセンス](LICENSE)

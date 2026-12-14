@@ -25,6 +25,7 @@
             fileset = lib.fileset.unions [
               ./Cargo.toml
               ./Cargo.lock
+              ./zipdupes.toml
               ./src
               ./tests
               ./LICENSE

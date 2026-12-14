@@ -2,31 +2,53 @@
 
 [English](cli.en.md)
 
-## 表示言語
+## 設定
 
-共通オプション `--lang ja`（日本語）か `--lang en`（英語）を指定すると、その実行だけ保存済みの設定より優先します。たとえば、`zipdupes --lang ja --help` で日本語の説明を表示します。オプションも設定もなければ、OS の言語にかかわらず英語です。
+`zipdupes settings` または対話一覧の `p` で[設定画面](usage.md#設定を変更する)を開けます。保存した設定は次回起動から反映されます。
 
-対話画面の一覧で `l`（小文字のエル）を押すと、表示言語が切り替わり、次の場所に保存されます。
+設定ファイルに構文エラーや既知の項目の値に誤りがある場合は、ファイルを直接修正してください。別の DB で処理を始めないよう、修正するまでヘルプとバージョン表示以外の操作を停止します。
 
-- Windows では `%APPDATA%\zipdupes\zipdupes.ini`
-- Linux では `~/.config/zipdupes/zipdupes.ini`。環境変数 `XDG_CONFIG_HOME` に絶対パスを指定した場合は `$XDG_CONFIG_HOME/zipdupes/zipdupes.ini`
+設定が有効な場合は、コマンドラインで明示した値を優先します。指定がなければ保存した値を使い、保存した値もなければ下表の既定値を使います。保存した真偽値を今回だけ無効にするには、`--stats=false` のように等号で値を指定します。
 
-ファイルを直接編集する場合は UTF-8 で保存してください。日本語の設定例を示します。英語に戻すには `ja` を `en` に変えます。
+設定ファイルはユーザー設定ディレクトリの `zipdupes.toml` です。Windows では `%APPDATA%\zipdupes\zipdupes.toml` です。Linux では `~/.config/zipdupes/zipdupes.toml` です。`XDG_CONFIG_HOME` に絶対パスを指定した場合は `$XDG_CONFIG_HOME/zipdupes/zipdupes.toml` です。ファイルを直接編集する場合は UTF-8 で保存してください。
 
-```ini
-[display]
-lang=ja
-```
+`zipdupes.toml` がない場合だけ、旧 `zipdupes.ini` の `[display] lang` を引き継ぎます。旧ファイルは変更しません。
 
-保存に失敗しても現在の画面は切り替わります。一覧に表示されるエラーを確認してください。`zipdupes.ini` がシンボリックリンクの場合は読み込みのみ可能です。
+推奨値のテンプレートは[リポジトリ直下の zipdupes.toml](../zipdupes.toml)です。必要な値をユーザー設定ファイルへコピーしてください。カレントディレクトリの `zipdupes.toml` は自動では読みません。パスには単一引用符を使えます。たとえば `path = 'C:\Data\zipdupes\index.sqlite3'` のように書きます。
 
-日本語表示では、`verify` の判定も日本語になります。たとえば、`MODIFIED` は「変更あり」と表示されます。スクリプトで英語の判定を読み取る場合は `--lang en` を使ってください。
+対話一覧で `l`（小文字のエル）を押すと、表示言語がその場で切り替わり、すぐに保存されます。保存に失敗しても現在の画面は切り替わります。一覧に表示されるエラーを確認してください。
+
+| 設定 | 意味と値 | 対応するオプション |
+|---|---|---|
+| `display.lang` | 表示言語。`en` は英語、`ja` は日本語。既定は `en` | `--lang en`・`--lang ja` |
+| `display.sort` | 対話一覧の初期順。`path`・`size`（大きい順）・`kind`。既定は `path` | `find --sort` |
+| `display.stats` | 統計を標準エラーへ出すかどうか。既定は無効 | `--stats` |
+| `database.path` | 索引 DB。空欄なら標準の DB。指定する場合はローカルの絶対パス | `--db`・`--no-db` |
+| `performance.threads` | 並列数。`auto` は利用可能な CPU 数と 8 の小さい方。固定する場合は引用符なしの正の整数 | `--threads` |
+| `search.extensionless` | 拡張子のない ZIP も探すかどうか。既定は無効 | `--extensionless` |
+| `search.include_hardlinks` | 同じ実体への別パスも表示するかどうか。既定は無効 | `--include-hardlinks` |
+| `search.no_partial` | 部分重複を隠すかどうか。既定は無効 | `--no-partial` |
+| `search.union_coverage` | 複数の書庫を合わせた包含も調べるかどうか。既定は無効 | `--union-coverage` |
+| `search.min_common` | 共通ファイル数の下限。既定は 1 | `--min-common` |
+| `search.min_overlap` | 左右の包含率の大きい方の下限。範囲は 0 から 1。既定は 0 | `--min-overlap` |
+| `search.min_jaccard` | 共通件数を和集合の件数で割った値の下限。範囲は 0 から 1。既定は 0 | `--min-jaccard` |
+| `verification.mode` | 検索時の検証方法。`metadata`・`on-delete`・`full`。既定は `on-delete` | `--verification` |
+| `operation.keep` | 残す書庫の優先条件。`first`・`smallest`・`largest`・`oldest`・`newest`。既定は `first` | `--keep` |
+| `operation.quarantine_dir` | 隔離先。空欄または絶対パス。既存フォルダーを指定します | `--quarantine-dir` |
+
+`database.path` を変えると、次回起動から別の DB を使います。`show` と `apply` は予行と同じ DB を読む必要があります。計画が残っている間は設定を変えないか、`--db` で同じパスを明示してください。`--db` と `--no-db` は `database.path` より優先します。
+
+自動実行（`--auto`）と変更を許可する範囲（`--modify-from`）は実行ごとに指定します。操作（`--action`）と内容一致時のハードリンク置換の許可（`--allow-equivalent-hardlinks`）も保存できません。`operation.quarantine_dir` も隔離を有効にしません。隔離するには、起動時に `--action quarantine` を指定するか、対話一覧で `v` を押します。
+
+表示言語は `--lang ja`（日本語）か `--lang en`（英語）でも指定できます。たとえば `zipdupes --lang ja --help` で日本語の説明を表示します。オプションも設定もなければ、OS の言語にかかわらず英語です。
+
+日本語表示では、`verify` の判定も日本語になります。たとえば `MODIFIED` は「変更あり」と表示されます。スクリプトで英語の判定を読み取る場合は `--lang en` を使ってください。
 
 表示言語を変えても CSV・JSON・JSONL の出力は変わりません。CSV の見出しや「削除」などの値は英語表示でも日本語のままです。
 
 ## 検索と変更
 
-`zipdupes [find] A [B ...]` は入力ディレクトリを再帰走査します。コマンド名と同名のディレクトリを検索するには、`zipdupes find apply` のように `find` を明示します。共通オプションはコマンド名の前にも置けます。ただし、`apply` を実行する場合や同名のパスがある場合は、`zipdupes apply --db state.db` のようにコマンド名を先頭に置きます。明示しないフラグは無効です。
+`zipdupes [find] A [B ...]` は入力ディレクトリを再帰走査します。コマンド名と同名のディレクトリを検索するには、`zipdupes find apply` のように `find` を明示します。共通オプションはコマンド名の前にも置けます。ただし、`apply` を実行する場合や同名のパスがある場合は、`zipdupes apply --db state.db` のようにコマンド名を先頭に置きます。設定に対応するオプションを明示しない場合は、設定値を使います。設定に対応しないフラグは明示した場合だけ有効です。
 
 | オプション | 意味 |
 |---|---|
@@ -40,10 +62,11 @@ lang=ja
 | `--min-jaccard R` | 共通数を和集合の件数で割った値の下限。0～1、既定 0 |
 | `--verification MODE` | metadata と既定の on-delete は検索で中央ディレクトリを使用。full は候補の中身も照合。変更時は全モードで再検証 |
 | `--format FORMAT` | text が既定。json は配列、jsonl は 1 行 1 結果、csv（別名 list）は見出し付き CSV |
+| `--sort ORDER` | 対話一覧の初期順。`path`・`size`（大きい順）・`kind`。既定は `display.sort` の設定 |
 | `--modify-from DIR` | 変更を許す入力ルート。複数回指定可。別名 `--delete-from`。未指定のルートにも属するパスは保護 |
 | `--keep POLICY` | 既定の first は入力順。smallest と largest は書庫サイズ、oldest と newest は更新日時。保護を優先し、同順位は入力順・パス順 |
 | `--action ACTION` | delete は削除、hardlink は保存先と実体を共有、quarantine は隔離 |
-| `--quarantine-dir DIR` | 隔離時に必須。同一ボリュームの既存ディレクトリ。同名があれば停止 |
+| `--quarantine-dir DIR` | 隔離先はこのオプションか `operation.quarantine_dir` で指定。同一ボリュームの既存ディレクトリ。同名があれば停止 |
 | `--allow-equivalent-hardlinks` | 内容一致でも置換を許可。内部名・属性などは保存側のものになる |
 | `--interactive` | 端末で選択して確認 |
 | `--auto` | 保護範囲と保存条件を満たす候補を一括処理 |
@@ -80,7 +103,7 @@ zipdupes find A B --modify-from A --action delete --dry-run --format csv > zipdu
 
 矢印と PageUp・PageDown で移動します。閉じた見出しにも移動できます。角括弧の左右のキーで横にスクロールします。Tab でグループを開閉し、s で並べ替えます。/ で検索し、n と N で次と前の一致に移動します。Space は個別選択、a は安全な候補の一括切り替えです。初期状態では安全な候補を選択済みです。
 
-d で削除、h でリンク、v で隔離を選びます。切り替えても当初の計画にない候補は追加しません。Enter で確認してから y または Enter で決定します。Esc で戻り、一覧の q で中止します。部分重複には固有ファイルの一覧を確認後、書庫ごとに DELETE と入力します。
+設定画面は `p` で開きます。d で削除、h でリンク、v で隔離を選びます。切り替えても当初の計画にない候補は追加しません。Enter で確認してから y または Enter で決定します。Esc で戻り、一覧の q で中止します。部分重複には固有ファイルの一覧を確認後、書庫ごとに DELETE と入力します。
 
 ## 保存した計画を表示する
 

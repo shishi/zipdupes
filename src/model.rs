@@ -80,17 +80,17 @@ pub struct Filters {
     pub cross_only: bool,
     #[arg(long)]
     pub ignore_multiplicity: bool,
-    #[arg(long)]
+    #[arg(long, action = clap::ArgAction::Set, num_args = 0..=1, default_missing_value = "true", require_equals = true)]
     pub include_hardlinks: bool,
-    #[arg(long)]
+    #[arg(long, action = clap::ArgAction::Set, num_args = 0..=1, default_missing_value = "true", require_equals = true)]
     pub union_coverage: bool,
-    #[arg(long)]
+    #[arg(long, action = clap::ArgAction::Set, num_args = 0..=1, default_missing_value = "true", require_equals = true)]
     pub no_partial: bool,
-    #[arg(long, default_value_t = 1)]
+    #[arg(long)]
     pub min_common: u64,
-    #[arg(long, default_value_t = 0.0)]
+    #[arg(long)]
     pub min_overlap: f64,
-    #[arg(long, default_value_t = 0.0)]
+    #[arg(long)]
     pub min_jaccard: f64,
 }
 #[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum, Serialize, Deserialize)]

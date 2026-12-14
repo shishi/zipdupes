@@ -1,6 +1,7 @@
 use crate::language::{self, tr, trf};
 use crate::model::*;
-use anyhow::Result;
+use crate::preferences::Sort;
+use anyhow::{Result, ensure};
 use crossterm::{
     cursor,
     event::{self, Event, KeyCode, KeyEventKind, KeyModifiers},
@@ -9,17 +10,13 @@ use crossterm::{
 };
 use std::{
     collections::{HashMap, HashSet},
-    io::{self, Write},
+    io::{self, IsTerminal, Write},
 };
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum SortMode {
-    Path,
-    Size,
-    Kind,
-}
+#[path = "settings_menu.rs"]
+mod settings_menu;
 
-impl SortMode {
+impl Sort {
     fn next(self) -> Self {
         match self {
             Self::Path => Self::Size,
@@ -62,7 +59,7 @@ struct State<'a> {
     modifiable: &'a [bool],
     action: &'a mut Action,
     allow_equivalent_hardlinks: bool,
-    language_error: Option<io::Error>,
+    notice: Option<String>,
     rows: Vec<Row>,
     groups: Vec<Group>,
     selected: HashSet<usize>,
@@ -71,7 +68,7 @@ struct State<'a> {
     scroll: usize,
     horizontal: usize,
     detail_scroll: usize,
-    sort: SortMode,
+    sort: Sort,
     query: String,
     searching: bool,
     confirm: bool,
@@ -331,6 +328,7 @@ impl<'a> State<'a> {
         safe: &[Choice],
         manual: &[Choice],
         allow: bool,
+        sort: Sort,
     ) -> Self {
         let mut rows = Vec::new();
         let mut seen = HashSet::new();
@@ -366,7 +364,7 @@ impl<'a> State<'a> {
             modifiable,
             action,
             allow_equivalent_hardlinks: allow,
-            language_error: None,
+            notice: None,
             rows,
             groups: Vec::new(),
             selected: HashSet::new(),
@@ -375,7 +373,7 @@ impl<'a> State<'a> {
             scroll: 0,
             horizontal: 0,
             detail_scroll: 0,
-            sort: SortMode::Path,
+            sort,
             query: String::new(),
             searching: false,
             confirm: false,
@@ -396,19 +394,19 @@ impl<'a> State<'a> {
         let current = self.rows.get(self.cursor).cloned();
         let items = self.items;
         match self.sort {
-            SortMode::Path => self.rows.sort_by(|a, b| {
+            Sort::Path => self.rows.sort_by(|a, b| {
                 path_of(items, a.target)
                     .cmp(&path_of(items, b.target))
                     .then_with(|| kind_labels(a.kind).1.cmp(kind_labels(b.kind).1))
             }),
-            SortMode::Size => self.rows.sort_by(|a, b| {
+            Sort::Size => self.rows.sort_by(|a, b| {
                 items[b.target]
                     .stamp
                     .size
                     .cmp(&items[a.target].stamp.size)
                     .then_with(|| path_of(items, a.target).cmp(&path_of(items, b.target)))
             }),
-            SortMode::Kind => self.rows.sort_by(|a, b| {
+            Sort::Kind => self.rows.sort_by(|a, b| {
                 kind_labels(a.kind)
                     .1
                     .cmp(kind_labels(b.kind).1)
@@ -430,7 +428,7 @@ impl<'a> State<'a> {
             groups[gi].rows.push(idx);
         }
         let items = self.items;
-        if self.sort == SortMode::Size {
+        if self.sort == Sort::Size {
             groups.sort_by_key(|group| {
                 std::cmp::Reverse(
                     group
@@ -675,6 +673,10 @@ impl<'a> State<'a> {
                 "l  Switch to Japanese and save for future runs",
                 "l: 英語に切り替え、次回起動時の設定として保存",
             ),
+            tr(
+                "p  Edit settings for future runs",
+                "p: 次回起動時の設定を編集",
+            ),
             tr("↑/↓ or j/k  Move", "↑/↓・j/k: 移動"),
             tr(
                 "Space  Toggle selection for eligible targets",
@@ -795,15 +797,14 @@ impl<'a> State<'a> {
         );
         let hints = if self.searching {
             instructions.to_string()
-        } else if let Some(error) = &self.language_error {
-            let error = clean(&error.to_string());
-            trf!(
-                "Could not save the display language to zipdupes.ini. {error}",
-                "表示言語を zipdupes.ini に保存できませんでした。{error}"
-            )
+        } else if let Some(notice) = &self.notice {
+            notice.clone()
         } else {
-            let language = tr("l 日本語 (save)  ? Help", "l English (保存)  ? キー");
-            format!("{language}  {instructions}")
+            let keys = tr(
+                "p Settings  l 日本語 (save)  ? Help",
+                "p: 設定  l English (保存)  ? キー",
+            );
+            format!("{keys}  {instructions}")
         };
         let mut lines = vec![
             trf!(
@@ -1014,6 +1015,32 @@ impl<'a> State<'a> {
     }
 }
 
+fn settings_saved() -> &'static str {
+    tr(
+        "Settings saved. Changes apply on the next run.",
+        "設定を保存しました。次回起動から適用します。",
+    )
+}
+
+pub fn settings() -> Result<()> {
+    let mut out = io::stderr();
+    ensure!(
+        io::stdin().is_terminal() && out.is_terminal(),
+        tr(
+            "Settings require a terminal",
+            "設定の対話編集には端末が必要です"
+        )
+    );
+    let saved = {
+        let _guard = Guard::new(&mut out)?;
+        settings_menu::edit(&mut out)?
+    };
+    if matches!(saved, settings_menu::Outcome::Saved) {
+        writeln!(out, "{}", settings_saved())?;
+    }
+    Ok(())
+}
+
 pub fn select(
     items: &[Archive],
     safe: &[Choice],
@@ -1021,8 +1048,9 @@ pub fn select(
     modifiable: &[bool],
     action: &mut Action,
     allow: bool,
+    sort: Sort,
 ) -> Result<Vec<Choice>> {
-    let mut state = State::new(items, modifiable, action, safe, manual, allow);
+    let mut state = State::new(items, modifiable, action, safe, manual, allow, sort);
     let mut out = io::stderr();
     let _guard = Guard::new(&mut out)?;
     loop {
@@ -1035,6 +1063,32 @@ pub fn select(
         }
         if key.modifiers.contains(KeyModifiers::CONTROL) && key.code == KeyCode::Char('c') {
             return Ok(Vec::new());
+        }
+        state.notice = None;
+        if !state.searching
+            && !state.confirm
+            && !state.help
+            && key.kind == KeyEventKind::Press
+            && key.code == KeyCode::Char('p')
+            && !key
+                .modifiers
+                .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT)
+        {
+            match settings_menu::edit(&mut out) {
+                Ok(settings_menu::Outcome::Saved) => {
+                    state.notice = Some(settings_saved().to_string())
+                }
+                Ok(settings_menu::Outcome::Back) => {}
+                Ok(settings_menu::Outcome::Cancel) => return Ok(Vec::new()),
+                Err(error) => {
+                    let error = clean(&format!("{error:#}"));
+                    state.notice = Some(trf!(
+                        "Could not open settings. {error}",
+                        "設定を開けませんでした。{error}"
+                    ));
+                }
+            }
+            continue;
         }
         if !state.searching {
             let step = (term_size().0 / 4).max(1);
@@ -1108,7 +1162,13 @@ pub fn select(
                     .modifiers
                     .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT) =>
             {
-                state.language_error = language::switch_and_save().err();
+                state.notice = language::switch_and_save().err().map(|error| {
+                    let error = clean(&error.to_string());
+                    trf!(
+                        "Could not save the display language to zipdupes.toml. {error}",
+                        "表示言語を zipdupes.toml に保存できませんでした。{error}"
+                    )
+                });
             }
             KeyCode::Down | KeyCode::Char('j') => state.move_by(1),
             KeyCode::Up | KeyCode::Char('k') => state.move_by(-1),
@@ -1205,7 +1265,15 @@ mod tests {
         }];
         for (allow, hint) in [(false, "identical only"), (true, "identical or equivalent")] {
             let mut action = Action::Hardlink;
-            let mut state = State::new(&items, &[true, true], &mut action, &choices, &[], allow);
+            let mut state = State::new(
+                &items,
+                &[true, true],
+                &mut action,
+                &choices,
+                &[],
+                allow,
+                Sort::Path,
+            );
             assert_eq!(state.selected.contains(&1), allow);
             assert!(state.main_lines(100, 24).last().unwrap().contains(hint));
         }
@@ -1319,6 +1387,7 @@ mod tests {
             &safe,
             &manual,
             false,
+            Sort::Path,
         );
         assert!(state.selected.contains(&0));
         assert_eq!(state.groups.len(), 2);

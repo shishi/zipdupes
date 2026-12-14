@@ -29,17 +29,18 @@ In Windows PowerShell, try this search.
 zipdupes.exe find A B --format json
 ```
 
-## Choose a display language
+## Change settings
 
-To open the interactive list without changing archives or a saved plan, run the following command. Replace `A` with a folder, which can be empty. The `--dry-run` option prevents deletion, and `--no-db` leaves your existing index untouched.
+1. Run `zipdupes settings` to edit preferences without opening archives or the index. From the interactive list, press `p`.
+2. Press ↑ or ↓ to select a setting. Press ← or → to cycle through choices.
+3. For numbers and paths, press Enter to edit. Press Ctrl+U to clear the field. Press Enter again to accept the value or Esc to cancel the edit.
+4. In the menu, press `s` to save for the next run or Esc to discard your edits.
 
-```sh
-zipdupes find A --modify-from A --action delete --interactive --dry-run --no-db
-```
+To switch languages immediately, press `l` in the interactive list. zipdupes saves the new language unless it reports an error.
 
-zipdupes starts in English by default. In the interactive list, press `l` (lowercase L) to switch to Japanese. Press it again to return to English. zipdupes saves your choice immediately and shows an error if it cannot save. Pressing `q` cancels archive operations and keeps the saved preference.
+See [Settings](cli.en.md#settings) for file locations and options. The [recommended configuration](../zipdupes.toml) includes comments for each setting.
 
-For Japanese on a single run, use `zipdupes A B --lang ja`. See [Display language](cli.en.md#display-language) for the configuration file location and format.
+If you change `database.path` after a dry run, `show` and `apply` may use a different plan. Pass the original database path with `--db` to use the plan you reviewed.
 
 ## Reading the results
 

@@ -36,7 +36,7 @@ zipdupes find A B --modify-from A --action delete --dry-run --format csv --stats
 
 ### Apply the saved deletion plan
 
-`zipdupes apply` uses the plan currently stored in the [default index database](docs/design.en.md#index-and-history). It does not read the CSV file. A new dry run for another folder discards the previous plan.
+`zipdupes apply` uses the plan currently stored in the [configured index database](docs/design.en.md#index-and-history). It does not read the CSV file. A new dry run for another folder discards the previous plan.
 
 The following command rechecks the archives without deleting them. Check that the archives to delete and keep match the ones you reviewed in the dry run.
 
@@ -50,6 +50,6 @@ zipdupes apply --dry-run
 zipdupes apply
 ```
 
-[View a saved plan](docs/usage.en.md#view-a-saved-plan) · [Select deletions by CSV](docs/usage.en.md#select-deletions-by-csv) · [NAS example](docs/usage.en.md#preview-deletions-on-a-nas) · [Comparison scope](docs/cli.en.md#choose-which-archives-to-compare) · [Results and precautions](docs/usage.en.md#reading-the-results) · [Commands and options](docs/cli.en.md)
+[View a saved plan](docs/usage.en.md#view-a-saved-plan) · [Select deletions by CSV](docs/usage.en.md#select-deletions-by-csv) · [NAS example](docs/usage.en.md#preview-deletions-on-a-nas) · [Comparison scope](docs/cli.en.md#choose-which-archives-to-compare) · [Results and precautions](docs/usage.en.md#reading-the-results) · [Commands and options](docs/cli.en.md) · [Settings](docs/cli.en.md#settings)
 
 [Design](docs/design.en.md) · [Development and testing](docs/testing.en.md) · [Releases](docs/release.md#release-instructions) · [Changelog](CHANGELOG.md#changelog) · [MIT license](LICENSE)

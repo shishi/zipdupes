@@ -7,15 +7,17 @@ mod language;
 mod model;
 mod os;
 mod planner;
+mod preferences;
 mod scan;
 mod tui;
 
 use anyhow::{Context, Result, ensure};
-use clap::{Args, Parser, Subcommand, ValueEnum};
+use clap::{Args, CommandFactory, FromArgMatches, Parser, Subcommand, ValueEnum};
 use db::{Db, encode};
 use execute::Plan;
 use language::{Lang, tr, trf};
 use model::*;
+use preferences::{Key, Preferences, Sort};
 use rusqlite::params;
 use serde_json::json;
 use std::{
@@ -50,7 +52,7 @@ struct Cli {
     db: Option<PathBuf>,
     #[arg(long, global = true)]
     no_db: bool,
-    #[arg(long, global = true)]
+    #[arg(long, global = true, action = clap::ArgAction::Set, num_args = 0..=1, default_missing_value = "true", require_equals = true)]
     stats: bool,
     #[arg(long, global = true)]
     threads: Option<std::num::NonZeroUsize>,
@@ -59,8 +61,8 @@ struct Cli {
         global = true,
         value_enum,
         help = tr(
-            "Display language for this run. Overrides zipdupes.ini. Uses English if neither is set.",
-            "今回の表示言語。zipdupes.ini より優先し、どちらも未設定なら英語になります"
+            "Display language for this run. Overrides zipdupes.toml. Uses English if neither is set.",
+            "今回の表示言語。zipdupes.toml より優先し、どちらも未設定なら英語になります"
         )
     )]
     lang: Option<Lang>,
@@ -72,6 +74,8 @@ enum Command {
         "重複・包含候補を表示し、指定時のみ変更します"
     ))]
     Find(Box<Find>),
+    #[command(about = tr("Edit saved preferences", "設定を編集します"))]
+    Settings,
     #[command(about = tr("Add archives to the index", "書庫を索引に登録します"))]
     Scan(Input),
     #[command(about = tr("Check archives against the saved baseline", "保存した基準と照合します"))]
@@ -133,7 +137,7 @@ enum Admin {
 struct Input {
     #[arg(required = true)]
     roots: Vec<PathBuf>,
-    #[arg(long, visible_alias = "detect-extensionless")]
+    #[arg(long, visible_alias = "detect-extensionless", action = clap::ArgAction::Set, num_args = 0..=1, default_missing_value = "true", require_equals = true)]
     extensionless: bool,
     #[arg(long)]
     rehash: bool,
@@ -185,13 +189,15 @@ struct Find {
     filters: Filters,
     #[arg(long, default_value = "text")]
     format: Format,
-    #[arg(long, default_value = "on-delete", help = csv_delete_scope())]
+    #[arg(long, help = tr("Initial sort order in the interactive list", "対話一覧の初期の並び順"))]
+    sort: Sort,
+    #[arg(long, help = csv_delete_scope())]
     verification: Verification,
     #[arg(long, visible_alias = "delete-from")]
     modify_from: Vec<PathBuf>,
     #[arg(long)]
     action: Option<Action>,
-    #[arg(long, default_value = "first")]
+    #[arg(long)]
     keep: Keep,
     #[arg(long)]
     allow_equivalent_hardlinks: bool,
@@ -311,7 +317,22 @@ fn main() -> std::process::ExitCode {
 }
 fn run() -> Result<()> {
     let mut args: Vec<_> = std::env::args_os().collect();
-    language::initialize(&args);
+    let requested = language::from_args(&args);
+    if let Some(lang) = requested {
+        language::initialize(lang);
+    }
+    let loaded = Preferences::load();
+    let fallback;
+    let prefs = match &loaded {
+        Ok(prefs) => prefs,
+        Err(_) => {
+            fallback = Preferences::default();
+            &fallback
+        }
+    };
+    if requested.is_none() {
+        language::initialize(Lang::from_str(&prefs.get(Key::Lang), false).unwrap_or_default());
+    }
     let mut tokens = args.iter().enumerate().skip(1);
     while let Some((index, arg)) = tokens.next() {
         match arg.to_string_lossy().as_ref() {
@@ -320,6 +341,7 @@ fn run() -> Result<()> {
             }
             "--no-db" | "--stats" => {}
             s if s.starts_with("--db=")
+                || s.starts_with("--stats=")
                 || s.starts_with("--threads=")
                 || s.starts_with("--lang=") => {}
             "-h" | "--help" | "-V" | "--version" => break,
@@ -339,7 +361,12 @@ fn run() -> Result<()> {
             }
         }
     }
-    let cli = Cli::parse_from(args);
+    let mut matches = prefs.apply_to(Cli::command()).get_matches_from(args);
+    loaded?;
+    let cli = Cli::from_arg_matches_mut(&mut matches)?;
+    if matches!(cli.cmd, Command::Settings) {
+        return tui::settings();
+    }
     ctrlc::set_handler(|| CANCEL.store(true, Ordering::Relaxed))?;
     if let Command::Show { format } = cli.cmd {
         let (db, _lock) = database(&cli)?;
@@ -389,7 +416,7 @@ fn run() -> Result<()> {
             }
             return Ok(());
         }
-        Command::Show { .. } => unreachable!(),
+        Command::Show { .. } | Command::Settings => unreachable!(),
         Command::Apply { csv, dry_run } => {
             return Plan::apply(&db, csv.as_deref(), *dry_run);
         }
@@ -519,8 +546,8 @@ fn prepare_find(roots: &[PathBuf], f: &Find) -> Result<Vec<usize>> {
     ensure!(
         !change || action != Action::Quarantine || f.quarantine_dir.is_some(),
         tr(
-            "Quarantine requires --quarantine-dir",
-            "隔離には --quarantine-dir が必要です"
+            "Set the quarantine directory with --quarantine-dir or operation.quarantine_dir",
+            "隔離先を --quarantine-dir または operation.quarantine_dir で指定してください"
         )
     );
     scan::roots(&f.modify_from)?
@@ -759,6 +786,7 @@ fn find(
                 writable,
                 &mut action,
                 f.allow_equivalent_hardlinks,
+                f.sort,
             )?;
         }
 
@@ -769,7 +797,9 @@ fn find(
             allowed,
             action,
             f.allow_equivalent_hardlinks,
-            f.quarantine_dir.as_deref(),
+            f.quarantine_dir
+                .as_deref()
+                .filter(|_| action == Action::Quarantine),
         )?;
         p.run(db, f.dry_run, f.interactive)?;
         if plan_list {
