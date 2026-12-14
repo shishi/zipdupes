@@ -48,6 +48,10 @@ zipdupes find A B --modify-from A --action delete --dry-run --format csv > zipdu
 
 A regular search lists the match type, verdict, archive A, and archive B for each pair. For `UNION_SUBSET`, the archive B column contains a JSON array of all archives to keep. With `--dry-run`, the report lists only verified operations. Each row gives the action, match type, target, archives to keep, and target size in bytes. The target size can differ from the space you reclaim.
 
+Without `--verification full`, a CSV deletion dry run limits decompression to potential exact matches, equivalent archives, and containment pairs. In this mode, `candidates` in `--stats` counts pairs before decompression. You will not see warnings about damaged file data in archives that zipdupes skips. Examples include partial matches only, two archives with no shared entries, and paths that match only through hard links to the same file.
+
+Use `--verification full` to decompress the usual search candidates. Use `verify --deep` to check internal CRCs across unencrypted archives, including those outside the candidate list.
+
 The CSV file uses UTF-8 without a byte order mark and CRLF line endings. `--format list` also produces CSV. Fields that contain commas or double quotes appear in double quotes. Each double quote inside a field appears twice. In paths, zipdupes displays backslashes, tabs, line feeds, and carriage returns as `\\`, `\t`, `\n`, and `\r`, respectively. It represents invalid UTF-8 bytes as `\xNN` in hexadecimal.
 
 The header appears even when there are no results. The `results` count in `--stats` excludes the header. CSV output is incompatible with `--interactive` and with `--auto` when it makes changes. Warnings and plan details go to standard error.

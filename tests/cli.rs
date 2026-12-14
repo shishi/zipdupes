@@ -138,14 +138,54 @@ fn run_success(dir: &Path, args: &[&str]) -> (String, String) {
     (String::from_utf8(out.stdout).unwrap(), stderr)
 }
 
-fn stats_results(stderr: &str) -> u64 {
+fn stats(stderr: &str) -> serde_json::Value {
     let stats = stderr
         .lines()
         .find_map(|l| l.strip_prefix("STATS "))
         .expect("STATS");
-    serde_json::from_str::<serde_json::Value>(stats).unwrap()["results"]
-        .as_u64()
-        .unwrap()
+    serde_json::from_str(stats).unwrap()
+}
+
+fn stats_results(stderr: &str) -> u64 {
+    stats(stderr)["results"].as_u64().unwrap()
+}
+
+#[test]
+fn csv_delete_plan_skips_partial_only_archives_unless_full() {
+    let root = tempfile::tempdir().unwrap();
+    let dir = root.path();
+    zip(&dir.join("a.zip"), &[("cover", "shared"), ("page", "A")]);
+    fs::copy(dir.join("a.zip"), dir.join("b.zip")).unwrap();
+    zip(&dir.join("c.zip"), &[("cover", "shared"), ("page", "B")]);
+    let run = |mode| {
+        run_success(
+            dir,
+            &[
+                "find",
+                ".",
+                "--modify-from",
+                ".",
+                "--action",
+                "delete",
+                "--dry-run",
+                "--format",
+                "csv",
+                "--verification",
+                mode,
+                "--db",
+                "state.db",
+                "--stats",
+            ],
+        )
+    };
+    let (plan, log) = run("on-delete");
+    assert_eq!(stats(&log)["expanded"], 2);
+    assert_eq!(stats(&log)["candidates"], 3);
+    assert_eq!(stats(&log)["paths"], 3);
+    let (full, log) = run("full");
+    assert_eq!(stats(&log)["expanded"], 4);
+    assert_eq!(stats_results(&log), 1);
+    assert_eq!(plan, full);
 }
 
 fn list_path(p: &Path) -> String {

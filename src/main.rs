@@ -332,15 +332,17 @@ fn run() -> Result<()> {
         verify || input.hash_all,
         verify,
     )?;
+    let paths = scanned.items.len();
+    let mut plan_candidates = None;
     let writable = match &cli.cmd {
         Command::Find(f) => {
-            let writable: Vec<_> = scanned
+            let mut writable: Vec<_> = scanned
                 .items
                 .iter()
                 .map(|a| scan::selected(&a.roots, &allowed))
                 .collect();
             if f.verification == Verification::Full || f.needs_plan() {
-                deepen_find(&db, &mut scanned, &writable, f)?;
+                plan_candidates = deepen_find(&db, &mut scanned, &mut writable, f)?;
             }
             writable
         }
@@ -382,10 +384,11 @@ fn run() -> Result<()> {
         _ => unreachable!(),
     }
     if cli.stats {
+        let candidates = plan_candidates.unwrap_or(candidates);
         let (hashes, hash_bytes, zip_bytes, expanded) = archive::counters();
         eprintln!(
             "STATS {}",
-            json!({"paths":scanned.items.len(),"cache_hits":scanned.cache_hits,"warnings":scanned.warnings,"candidates":candidates,"results":results,"hashes":hashes,"hash_bytes":hash_bytes,"zip_bytes":zip_bytes,"expanded":expanded})
+            json!({"paths":paths,"cache_hits":scanned.cache_hits,"warnings":scanned.warnings,"candidates":candidates,"results":results,"hashes":hashes,"hash_bytes":hash_bytes,"zip_bytes":zip_bytes,"expanded":expanded})
         );
     }
     Ok(())
@@ -428,19 +431,48 @@ fn prepare_find(roots: &[PathBuf], f: &Find) -> Result<Vec<usize>> {
         .collect()
 }
 
-fn deepen_find(db: &Db, scanned: &mut scan::Scan, writable: &[bool], f: &Find) -> Result<()> {
+fn deepen_find(
+    db: &Db,
+    scanned: &mut scan::Scan,
+    writable: &mut Vec<bool>,
+    f: &Find,
+) -> Result<Option<u64>> {
     let mut indices = HashSet::new();
-    let mut all = f.filters.clone();
-    all.no_partial = false;
-    all.min_common = 1;
-    all.min_overlap = 0.;
-    all.min_jaccard = 0.;
-    compare::compare(&scanned.items, &all, false, writable, |h| {
+    let plan_only = f.dry_run
+        && f.format == Format::Csv
+        && f.action == Some(Action::Delete)
+        && f.verification != Verification::Full;
+    let mut filters = f.filters.clone();
+    filters.no_partial = plan_only;
+    filters.min_common = 1;
+    filters.min_overlap = 0.;
+    filters.min_jaccard = 0.;
+    if plan_only {
+        filters.ignore_multiplicity = false;
+        filters.union_coverage = false;
+        filters.include_hardlinks = false;
+    }
+    let candidates = compare::compare(&scanned.items, &filters, false, writable, |h| {
+        if plan_only && h.kind == Kind::Disjoint {
+            return Ok(());
+        }
         indices.extend([h.a, h.b]);
         indices.extend(h.others);
         check()
     })?;
-    scan::deepen(db, scanned, &indices)
+    scan::deepen(db, scanned, &indices)?;
+    if !plan_only {
+        return Ok(None);
+    }
+    if indices.len() < scanned.items.len() {
+        (scanned.items, *writable) = std::mem::take(&mut scanned.items)
+            .into_iter()
+            .zip(std::mem::take(writable))
+            .enumerate()
+            .filter_map(|(i, pair)| indices.contains(&i).then_some(pair))
+            .unzip();
+    }
+    Ok(Some(candidates))
 }
 
 fn list_path(path: &std::path::Path) -> String {

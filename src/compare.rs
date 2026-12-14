@@ -20,6 +20,13 @@ struct Prep {
     files: bool,
     counts: HashMap<Key, u64>,
     total: u64,
+    bytes: u64,
+}
+
+#[derive(Clone, Copy, Default)]
+struct Common {
+    count: u64,
+    bytes: u64,
 }
 
 fn entry_key(e: &Entry, strong: bool) -> Key {
@@ -37,32 +44,20 @@ fn ratio(num: u64, den: u64) -> f64 {
     }
 }
 
-fn pair_metrics(a: &Prep, b: &Prep) -> Metrics {
-    let mut m = Metrics {
+fn pair_metrics(a: &Prep, b: &Prep, common: Common) -> Metrics {
+    Metrics {
         left: a.total,
         right: b.total,
-        ..Metrics::default()
-    };
-    for (key, &ac) in &a.counts {
-        let bc = b.counts.get(key).copied().unwrap_or(0);
-        let common = ac.min(bc);
-        m.common += common;
-        m.common_bytes += common * key.size();
-        m.left_only += ac - common;
-        m.left_bytes += (ac - common) * key.size();
-        m.right_only += bc - common;
-        m.right_bytes += (bc - common) * key.size();
+        common: common.count,
+        left_only: a.total - common.count,
+        right_only: b.total - common.count,
+        common_bytes: common.bytes,
+        left_bytes: a.bytes - common.bytes,
+        right_bytes: b.bytes - common.bytes,
+        left_ratio: ratio(common.count, a.total),
+        right_ratio: ratio(common.count, b.total),
+        jaccard: ratio(common.count, a.total + b.total - common.count),
     }
-    for (key, &bc) in &b.counts {
-        if !a.counts.contains_key(key) {
-            m.right_only += bc;
-            m.right_bytes += bc * key.size();
-        }
-    }
-    m.left_ratio = ratio(m.common, m.left);
-    m.right_ratio = ratio(m.common, m.right);
-    m.jaccard = ratio(m.common, m.left + m.right - m.common);
-    m
 }
 
 fn swapped(m: &Metrics) -> Metrics {
@@ -122,6 +117,7 @@ pub fn compare(
                     files: false,
                     counts: HashMap::new(),
                     total: 0,
+                    bytes: 0,
                 };
             };
             let mut counts: HashMap<Key, u64> = HashMap::new();
@@ -133,21 +129,24 @@ pub fn compare(
                     *v = 1;
                 }
             }
-            let total = counts.values().sum();
+            let (mut total, mut bytes) = (0, 0);
+            for (key, &count) in &counts {
+                total += count;
+                bytes += count * key.size();
+            }
             Prep {
                 files: true,
                 counts,
                 total,
+                bytes,
             }
         })
         .collect();
 
-    let mut index: HashMap<Key, Vec<usize>> = HashMap::new();
+    let mut index: HashMap<&Key, Vec<(usize, u64)>> = HashMap::new();
     for (i, prep) in preps.iter().enumerate() {
-        if prep.files {
-            for key in prep.counts.keys() {
-                index.entry(key.clone()).or_default().push(i);
-            }
+        for (key, &count) in &prep.counts {
+            index.entry(key).or_default().push((i, count));
         }
     }
 
@@ -165,20 +164,31 @@ pub fn compare(
     }
 
     let mut candidates_total: u64 = 0;
+    let mut common_by_archive = vec![Common::default(); items.len()];
+    let mut cand = Vec::new();
     for b in 0..items.len() {
         crate::check()?;
         if !writable[b] {
             continue;
         }
-        let mut cand = BTreeSet::new();
+        for (key, &count) in &preps[b].counts {
+            let size = key.size();
+            for &(a, other_count) in &index[key] {
+                if a >= b && writable[a] {
+                    continue;
+                }
+                let common = &mut common_by_archive[a];
+                if common.count == 0 {
+                    cand.push(a);
+                }
+                let matched = count.min(other_count);
+                common.count += matched;
+                common.bytes += matched * size;
+            }
+        }
         let mut add = |list: &[usize]| {
             cand.extend(list.iter().copied().filter(|&a| a < b || !writable[a]));
         };
-        for key in preps[b].counts.keys() {
-            if let Some(list) = index.get(key) {
-                add(list);
-            }
-        }
         if let Some(list) = by_entity.get(items[b].stamp.id.as_str()) {
             add(list);
         }
@@ -188,13 +198,16 @@ pub fn compare(
             add(list);
         }
 
-        for a in cand {
+        cand.sort_unstable();
+        cand.dedup();
+        for a in cand.drain(..) {
+            let common = std::mem::take(&mut common_by_archive[a]);
             let (a, b) = (a.min(b), a.max(b));
             candidates_total += 1;
             if same_entity(items, a, b) {
                 if f.include_hardlinks && (!f.cross_only || cross_ok(items, a, b)) {
                     let metrics = if preps[a].files && preps[b].files {
-                        pair_metrics(&preps[a], &preps[b])
+                        pair_metrics(&preps[a], &preps[b], common)
                     } else {
                         Metrics::default()
                     };
@@ -211,7 +224,7 @@ pub fn compare(
             if same_hash(items, a, b) {
                 if !f.cross_only || cross_ok(items, a, b) {
                     let metrics = if preps[a].files && preps[b].files {
-                        pair_metrics(&preps[a], &preps[b])
+                        pair_metrics(&preps[a], &preps[b], common)
                     } else {
                         Metrics::default()
                     };
@@ -228,7 +241,7 @@ pub fn compare(
             if !preps[a].files || !preps[b].files {
                 continue;
             }
-            let m = pair_metrics(&preps[a], &preps[b]);
+            let m = pair_metrics(&preps[a], &preps[b], common);
             if m.common == 0 {
                 continue;
             }
@@ -273,7 +286,7 @@ pub fn compare(
             a: 0,
             b: 1,
             others: vec![],
-            metrics: pair_metrics(&preps[0], &preps[1]),
+            metrics: pair_metrics(&preps[0], &preps[1], Common::default()),
         })?;
     }
     if f.union_coverage {
@@ -287,9 +300,7 @@ pub fn compare(
             }
             let mut cand: BTreeSet<usize> = BTreeSet::new();
             for key in preps[target].counts.keys() {
-                if let Some(list) = index.get(key) {
-                    cand.extend(list.iter().copied());
-                }
+                cand.extend(index[key].iter().map(|&(archive, _)| archive));
             }
             if let Some(h) = &items[target].hash
                 && !h.is_empty()
