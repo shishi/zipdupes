@@ -389,6 +389,10 @@ impl Db {
         for path in &gone {
             removed += tx.execute("DELETE FROM paths WHERE path = ?1", params![path])?;
         }
+        tx.execute(
+            "CREATE INDEX IF NOT EXISTS paths_by_file ON paths(file_id)",
+            [],
+        )?;
         removed += tx.execute(
             "DELETE FROM files WHERE NOT EXISTS \
              (SELECT 1 FROM paths WHERE paths.file_id = files.id)",
