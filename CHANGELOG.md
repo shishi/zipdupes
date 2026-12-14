@@ -2,7 +2,7 @@
 
 [English](#changelog)
 
-## 0.1.0（未公開）
+## 1.0.0
 
 - ZIP ファイルの重複検索、包含判定、SQLite 索引と基準照合を追加しました。
 - 予行で検証した計画を DB に自動保存します。`apply` で全件を実行するか、`apply --csv` で選んだ書庫だけを削除できます。
@@ -17,7 +17,7 @@
 
 [日本語](#変更履歴)
 
-### 0.1.0 (unreleased)
+### 1.0.0
 
 - Find duplicate ZIP files and archives that contain other archives’ contents. Store the index in SQLite and check files against a baseline.
 - Dry runs save the verified plan in the database. Run `apply` for all pending changes or `apply --csv` to delete selected archives.
