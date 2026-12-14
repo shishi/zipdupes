@@ -150,6 +150,103 @@ fn stats_results(stderr: &str) -> u64 {
     stats(stderr)["results"].as_u64().unwrap()
 }
 
+fn run_failure(dir: &Path, args: &[&str]) -> String {
+    let out = Command::new(env!("CARGO_BIN_EXE_zipdupes"))
+        .current_dir(dir)
+        .args(args)
+        .output()
+        .unwrap();
+    assert!(!out.status.success(), "{args:?} {out:?}");
+    String::from_utf8(out.stderr).unwrap()
+}
+
+#[test]
+fn global_options_can_precede_subcommands() {
+    let root = tempfile::tempdir().unwrap();
+    let dir = root.path();
+    zip(&dir.join("a.zip"), &[("file", "same")]);
+    fs::copy(dir.join("a.zip"), dir.join("b.zip")).unwrap();
+    let (csv, log) = run_success(
+        dir,
+        &[
+            "--db=state.db",
+            "--stats",
+            "--threads",
+            "1",
+            "find",
+            ".",
+            "--modify-from=.",
+            "--action=delete",
+            "--dry-run",
+            "--format=csv",
+        ],
+    );
+    assert_eq!(stats_results(&log), 1);
+    assert_eq!(
+        run_success(dir, &["--db", "state.db", "show", "--format", "csv"]).0,
+        csv
+    );
+    for exists in [false, true] {
+        if exists {
+            fs::create_dir(dir.join("apply")).unwrap();
+        }
+        let err = run_failure(dir, &["--db", "state.db", "apply"]);
+        assert!(err.contains("find apply"));
+        assert!(dir.join("a.zip").exists() && dir.join("b.zip").exists());
+    }
+}
+
+#[test]
+fn command_name_matching_a_path_requires_explicit_usage() {
+    let root = tempfile::tempdir().unwrap();
+    let dir = root.path();
+    fs::create_dir(dir.join("scan")).unwrap();
+    let err = run_failure(dir, &["--db=state.db", "scan", "."]);
+    assert!(err.contains("find scan"));
+    run_success(dir, &["scan", "--db=state.db", "."]);
+    run_success(dir, &["--no-db", "--", "scan"]);
+}
+
+#[test]
+fn empty_delete_preview_replaces_the_previous_plan() {
+    let root = tempfile::tempdir().unwrap();
+    let dir = root.path();
+    zip(&dir.join("a.zip"), &[("file", "same")]);
+    fs::copy(dir.join("a.zip"), dir.join("b.zip")).unwrap();
+    let preview = |input| {
+        run_success(
+            dir,
+            &[
+                "find",
+                input,
+                "--modify-from",
+                input,
+                "--action=delete",
+                "--dry-run",
+                "--format=csv",
+                "--stats",
+                "--db=state.db",
+            ],
+        )
+    };
+    assert_eq!(stats_results(&preview(".").1), 1);
+    fs::create_dir(dir.join("empty")).unwrap();
+    let (csv, log) = preview("empty");
+    assert_eq!(stats_results(&log), 0);
+    assert_eq!(csv, "操作,分類,対象,残す書庫,対象サイズ(B)\r\n");
+    let (text, _) = run_success(dir, &["show", "--db", "state.db"]);
+    assert!(text.contains("計画 0 件"));
+    assert_eq!(
+        run_success(dir, &["show", "--format", "csv", "--db", "state.db"]).0,
+        csv
+    );
+    run_success(dir, &["apply", "--dry-run", "--db", "state.db"]);
+    let err = run_failure(dir, &["apply", "--db", "state.db"]);
+    assert!(err.contains("対象が 0 件"));
+    assert_eq!(run_success(dir, &["show", "--db", "state.db"]).0, text);
+    assert!(dir.join("a.zip").exists() && dir.join("b.zip").exists());
+}
+
 #[test]
 fn csv_delete_plan_skips_partial_only_archives_unless_full() {
     let root = tempfile::tempdir().unwrap();
