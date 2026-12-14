@@ -47,6 +47,9 @@ with tempfile.TemporaryDirectory() as tmp:
     assert zipfile.ZipFile(x).read("p0") == u
     write(x, v, prefix="other/", compression=8)
     saved = y.read_bytes()
+    run(*link, "--allow-equivalent-hardlinks")
+    assert not x.samefile(y)
+    y = y.rename(a / "0.CBZ")
     run(*link)
     assert not x.samefile(y)
     run(*link, "--allow-equivalent-hardlinks")
@@ -60,6 +63,7 @@ with tempfile.TemporaryDirectory() as tmp:
     assert x.samefile(y) and not outside.samefile(y) and outside.read_bytes() == saved
     x.unlink()
     shutil.copyfile(y, x)
+    y = y.rename(b / "2.CBZ")
     run(*delete, "--dry-run")
     run("find", b, "--modify-from", b, "--action", "delete", "--dry-run", "--db", db)
     run(*apply, fail=True)

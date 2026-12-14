@@ -62,7 +62,7 @@ The display language does not affect CSV, JSON, or JSONL output. CSV headers and
 | `--verification MODE` | Both `metadata` and the default `on-delete` use the ZIP central directory for searches. `full` also compares candidate contents. All modes recheck archives before making changes. |
 | `--format FORMAT` | Defaults to `text`. Use `json` for an array, `jsonl` for one result per line, or `csv` (alias `list`) for CSV with a header. |
 | `--sort ORDER` | Initial order in the interactive list. Values are `path`, `size` (largest first), and `kind`. The default comes from `display.sort`. |
-| `--modify-from DIR` | Allow changes under this input root. Repeat for additional roots. You can also use `--delete-from`. Paths that also belong to a root you did not specify remain protected. |
+| `--modify-from DIR` | Allow changes under this input root. Specify this option exactly once for `hardlink`. Other actions allow multiple roots. You can also use `--delete-from`. Paths that also belong to a root you did not specify remain protected. |
 | `--keep POLICY` | The default, `first`, uses input order. `smallest` and `largest` use archive size. `oldest` and `newest` use modification time. Protected archives take priority. Input order breaks ties, followed by path order. |
 | `--action ACTION` | `delete` removes the target. `hardlink` replaces it with a hard link to the archive you keep. `quarantine` moves it to quarantine. |
 | `--quarantine-dir DIR` | Set the destination with this option or `operation.quarantine_dir`. Specify an existing directory on the same volume. A name conflict stops the operation. |
@@ -83,6 +83,16 @@ zipdupes find A B C --modify-from A --modify-from C --action delete --dry-run --
 Only archives in A and C qualify for deletion. The search compares archives within A, within C, and across A and C. It also compares A with B and C with B, but skips pairs within B. Add `--cross-only` to compare only pairs that span different inputs.
 
 `--modify-from` also limits comparisons in a search without changes. By default, zipdupes compares all inputs. With this option, each pair must include at least one archive that zipdupes can modify. For union coverage, zipdupes checks whether other archives together cover an archive it can modify. It scans all inputs because protected archives can also supply the contents you keep.
+
+### Replace duplicates with hard links within each directory
+
+```sh
+zipdupes find A B --modify-from A --action hardlink --dry-run --format csv
+```
+
+zipdupes searches A and B. It considers replacements separately in A and each of its subdirectories. Both archives must have the same parent directory. By default, their bytes must match exactly.
+
+Specify `--modify-from` exactly once or the command stops before scanning. With multiple writable roots in interactive mode, pressing `h` exits with an error and `t` skips hard links. The same restrictions apply when you run `apply` on an older plan.
 
 ### Save a CSV report
 

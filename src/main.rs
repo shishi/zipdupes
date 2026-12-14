@@ -203,7 +203,10 @@ struct Find {
     sort: Sort,
     #[arg(long, help = csv_delete_scope())]
     verification: Verification,
-    #[arg(long, visible_alias = "delete-from")]
+    #[arg(long, visible_alias = "delete-from", help = tr(
+        "Allow changes in this input root. For hard links, specify one root and link only within each directory",
+        "変更を許す入力ルート。ハードリンク置換では 1 つだけ指定し、同じフォルダー内の書庫に限ります"
+    ))]
     modify_from: Vec<PathBuf>,
     #[arg(long)]
     action: Option<Action>,
@@ -405,6 +408,11 @@ fn run() -> Result<()> {
         Plan::clear(&db)?;
     }
     if let Command::Find(f) = &cli.cmd
+        && f.action == Some(Action::Hardlink)
+    {
+        f.check_hardlink_scope()?;
+    }
+    if let Command::Find(f) = &cli.cmd
         && f.format == Format::Csv
     {
         ensure!(
@@ -529,6 +537,17 @@ fn run() -> Result<()> {
 }
 
 impl Find {
+    fn check_hardlink_scope(&self) -> Result<()> {
+        ensure!(
+            self.modify_from.len() == 1,
+            tr(
+                "Hard links require one writable root. Specify --modify-from exactly once.",
+                "ハードリンク置換で変更できる入力ルートは 1 つです。--modify-from を 1 回だけ指定してください。"
+            )
+        );
+        Ok(())
+    }
+
     fn needs_plan(&self) -> bool {
         self.auto || self.interactive || self.dry_run
     }
@@ -793,15 +812,7 @@ fn find(
         }
         if f.interactive {
             manual.sort_by_key(|c| c.kind != Kind::UnionSubset);
-            choices = tui::select(
-                items,
-                &choices,
-                &manual,
-                writable,
-                &mut action,
-                f.allow_equivalent_hardlinks,
-                f.sort,
-            )?;
+            choices = tui::select(items, &choices, &manual, writable, &mut action, f)?;
         }
 
         let mut p = Plan::new(

@@ -705,3 +705,29 @@ fn remove_empty_dirs_only_prunes_deleted_archives_up_to_the_input_root() {
         assert!(!dir.join("input/nested/copy.zip").exists());
     }
 }
+
+#[test]
+fn hardlink_rejects_multiple_modify_from_before_scanning() {
+    let root = tempfile::tempdir().unwrap();
+    let dir = root.path();
+    fs::create_dir(dir.join("other")).unwrap();
+    let err = run_failure(
+        dir,
+        &[
+            "find",
+            ".",
+            "other",
+            "--modify-from=.",
+            "--modify-from=other",
+            "--action=hardlink",
+            "--dry-run",
+            "--db=state.db",
+        ],
+    );
+    assert!(err.contains("--modify-from"), "{err}");
+    let db = rusqlite::Connection::open(dir.join("state.db")).unwrap();
+    let scans: i64 = db
+        .query_row("SELECT COUNT(*) FROM scans", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(scans, 0);
+}

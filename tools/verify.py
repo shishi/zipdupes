@@ -110,10 +110,13 @@ with tempfile.TemporaryDirectory() as tmp:
         with open(str(db) + ".lock", "r+") as lock:
             fcntl.flock(lock, fcntl.LOCK_EX)
             run("db", "stats", fail=True)
+        peer = a / "peer.zip"
+        shutil.copyfile(x, peer)
         x.chmod(0o600)
-        y.chmod(0o644)
+        peer.chmod(0o644)
         run(a, b, "--modify-from", a, "--action", "hardlink", "--auto", fail=True)
-        assert x.read_bytes() == y.read_bytes() and not x.samefile(y)
+        assert x.read_bytes() == peer.read_bytes() and not x.samefile(peer)
+        peer.unlink()
         x.chmod(0o644)
         outside = root / "private"
         outside.mkdir()
@@ -122,13 +125,15 @@ with tempfile.TemporaryDirectory() as tmp:
         assert len(rows()) == 1
         run(a / "skip", b, fail=True)
         if os.getuid() != 0:
+            shutil.copyfile(x, peer)
             a.chmod(0o555)
             try:
                 for action in ("hardlink", "delete"):
                     run(a, b, "--action", action, "--auto", "--modify-from", a, fail=True)
-                    assert x.exists() and not x.samefile(y)
+                    assert x.exists() and not x.samefile(peer) and not x.samefile(y)
             finally:
                 a.chmod(0o755)
+                peer.unlink()
         raw = a / os.fsdecode(b"raw-\xff.zip")
         x.rename(raw)
         run(*change, "--auto")
@@ -140,7 +145,7 @@ with tempfile.TemporaryDirectory() as tmp:
     a, b, db = root / "A", root / "B", root / "index.db"
     a.mkdir()
     b.mkdir()
-    x, y = a / "x.zip", b / "y.zip"
+    x, y = a / "x.zip", a / "y.zip"
     write(y, ["safe"])
     shutil.copyfile(y, x)
     preview = [a, b, "--action", "hardlink", "--modify-from", a, "--dry-run"]
@@ -247,4 +252,36 @@ with tempfile.TemporaryDirectory() as tmp:
             assert "日本語.zip" in run("verify", a).stdout.decode()
         finally:
             junction.rmdir()
+
+if sys.platform == "linux":
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        db = root / "index.db"
+        files = [root / name for name in ("a.zip", "b.zip", "c.zip")]
+        write(files[0], ["same"])
+        for path in files[1:]:
+            shutil.copyfile(files[0], path)
+        for path in files:
+            path.chmod(0o600)
+        files[2].chmod(0o644)
+        before = [p.stat().st_ino for p in files]
+        result = run(root, "--modify-from", root, "--action", "hardlink", "--auto", "--keep", "first", fail=True)
+        assert [p.stat().st_ino for p in files] == before
+        assert b"c.zip" in result.stderr and b"permissions differ" in result.stderr
+
+with tempfile.TemporaryDirectory() as tmp:
+    root = Path(tmp)
+    db = root / "index.db"
+    a, b = root / "A", root / "B"
+    a.mkdir()
+    b.mkdir()
+    write(a / "1.zip", ["same"])
+    shutil.copyfile(a / "1.zip", a / "2.zip")
+    os.link(a / "2.zip", b / "1.zip")
+    shutil.copyfile(b / "1.zip", b / "2.zip")
+    run(root, "--modify-from", root, "--action", "hardlink", "--keep", "first", "--auto")
+    assert (a / "1.zip").samefile(a / "2.zip")
+    assert (b / "1.zip").samefile(b / "2.zip")
+    assert not (a / "1.zip").samefile(b / "1.zip")
+
 print("verify OK")

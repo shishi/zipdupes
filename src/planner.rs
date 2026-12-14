@@ -53,7 +53,10 @@ impl<'a> Planner<'a> {
     }
     pub fn push(&mut self, h: &Hit) {
         let (mut t, mut k) = (h.a, h.b);
-        if self.items[t].path == self.items[k].path {
+        if self.items[t].path == self.items[k].path
+            || (self.action == Action::Hardlink
+                && !same_parent(&self.items[t].path, &self.items[k].path))
+        {
             return;
         }
         for i in [t, k] {
@@ -173,6 +176,30 @@ mod tests {
         got.iter()
             .map(|c| (c.target, c.keepers.clone(), c.kind))
             .collect()
+    }
+
+    #[test]
+    fn hardlink_chooses_a_local_keeper_even_when_a_protected_copy_exists_elsewhere() {
+        let mut items = [
+            archive(0, 1, 1, 1),
+            archive(1, 1, 1, 1),
+            archive(2, 1, 1, 1),
+        ];
+        items[0].path = "/other/a.zip".into();
+        for kind in [Kind::Identical, Kind::Equivalent] {
+            let hits = [hit(kind, 0, 1), hit(kind, 0, 2), hit(kind, 1, 2)];
+            assert_eq!(
+                summary(&plan(
+                    &items,
+                    &hits,
+                    &[false, true, true],
+                    Keep::First,
+                    Action::Hardlink,
+                    true
+                )),
+                vec![choice(2, 1, kind)]
+            );
+        }
     }
 
     #[test]

@@ -522,6 +522,15 @@ impl Plan {
         remove_empty_dirs: bool,
     ) -> Result<()> {
         let roots: Vec<_> = self.roots.iter().map(|p| decode(p)).collect();
+        if self.action == Action::Hardlink {
+            ensure!(
+                self.allowed.len() == 1 && self.allowed[0] < roots.len(),
+                tr(
+                    "Hard links require exactly one --modify-from directory",
+                    "ハードリンク置換には --modify-from を 1 つだけ指定してください"
+                )
+            );
+        }
         ensure!(
             crate::scan::roots(&roots)? == roots,
             tr("The input roots changed", "入力ルートが変更されました")
@@ -548,7 +557,11 @@ impl Plan {
         let mut destinations = HashSet::new();
         let mut updates = HashMap::new();
         for op in &mut self.operations {
-            let p = op.target.refresh()?;
+            check()?;
+            let p = op
+                .target
+                .refresh()
+                .with_context(|| decode(&op.target.path).display().to_string())?;
             if let Some((_, volume)) = &quarantine {
                 ensure!(
                     op.target.stamp.id.starts_with(volume),
@@ -603,7 +616,23 @@ impl Plan {
         }
         for op in &mut self.operations {
             for k in &mut op.keepers {
-                let p = k.refresh()?;
+                check()?;
+                let p = k
+                    .refresh()
+                    .with_context(|| decode(&k.path).display().to_string())?;
+                if self.action == Action::Hardlink {
+                    let target = decode(&op.target.path);
+                    ensure!(
+                        same_parent(&target, &p),
+                        trf!(
+                            "Hard links require the same parent directory: {} and {}",
+                            "同じフォルダー内の書庫だけをハードリンクにできます: {} と {}",
+                            target.display(),
+                            p.display()
+                        )
+                    );
+                    check_link(&target, &p)?;
+                }
                 ensure!(
                     !targets.contains(&p)
                         && !member(&p, &roots).is_empty()
@@ -673,8 +702,8 @@ impl Plan {
             } else {
                 None
             };
-            if self.action == Action::Hardlink {
-                os::compatible(&p, &k)?;
+            if self.action == Action::Hardlink && !dry {
+                check_link(&p, &k)?;
             }
             if !verify(op, &updates, dry, &mut keepers)? || dry {
                 continue;
@@ -749,13 +778,30 @@ impl Plan {
                 }
                 Action::Hardlink => {
                     let t = tmp.as_ref().unwrap();
+                    let keeper = &op.keepers[0].stamp;
                     let before = os::stamp(&k)?;
-                    fs::hard_link(&k, t)?;
+                    ensure!(
+                        &before == updates.get(&keeper.id).unwrap_or(keeper),
+                        trf!(
+                            "The archive to keep changed: {}",
+                            "保存先が変更されました: {}",
+                            k.display()
+                        )
+                    );
+                    fs::hard_link(&k, t).with_context(|| {
+                        trf!(
+                            "Cannot create a hard link for {} to {}",
+                            "{} から {} へのハードリンクを作成できません",
+                            p.display(),
+                            k.display()
+                        )
+                    })?;
                     let replace = (|| -> Result<()> {
                         let now = os::stamp(&k)?;
                         ensure!(
                             now.id == before.id
                                 && now.modified == before.modified
+                                && now.size == before.size
                                 && now.links == before.links + 1
                                 && os::stamp(t)? == now,
                             tr(
@@ -773,15 +819,42 @@ impl Plan {
                                 "置換後の実体が違います"
                             )
                         );
-                        updates.insert(before.id, os::stamp(&k)?);
+                        updates.insert(before.id.clone(), os::stamp(&k)?);
                         Ok(())
                     })();
-                    if replace.is_err()
-                        && os::stamp(t).is_ok_and(|s| s.id == op.keepers[0].stamp.id)
-                    {
-                        fs::remove_file(t)?;
+                    if replace.is_err() && t.try_exists().unwrap_or(true) {
+                        if os::stamp(t).is_ok_and(|s| s.id == before.id && s.links > 1)
+                            && os::stamp(&k).is_ok_and(|s| s.id == before.id)
+                        {
+                            if let Err(error) = fs::remove_file(t) {
+                                eprintln!(
+                                    "{}",
+                                    trf!(
+                                        "Cannot remove temporary link {}: {error}",
+                                        "一時リンクを削除できません: {} ({error})",
+                                        t.display()
+                                    )
+                                );
+                            }
+                        } else {
+                            eprintln!(
+                                "{}",
+                                trf!(
+                                    "Could not verify the temporary link. Check {}",
+                                    "一時リンクを確認できないため残しました: {}",
+                                    t.display()
+                                )
+                            );
+                        }
                     }
-                    replace?;
+                    replace.with_context(|| {
+                        trf!(
+                            "Hard link replacement failed for {} using {}",
+                            "{} を {} へのハードリンクに置換する処理に失敗しました",
+                            p.display(),
+                            k.display()
+                        )
+                    })?;
                 }
             }
             crate::history::finish(
@@ -800,7 +873,7 @@ impl Plan {
                 for s in self
                     .operations
                     .iter()
-                    .map(|o| &o.target)
+                    .flat_map(|o| std::iter::once(&o.target).chain(&o.keepers))
                     .filter(|s| s.stamp.id == old.id)
                 {
                     if let Ok(cur) = os::stamp(&decode(&s.path))
@@ -816,6 +889,17 @@ impl Plan {
         }
         Ok(())
     }
+}
+
+fn check_link(target: &Path, keeper: &Path) -> Result<()> {
+    os::compatible(target, keeper).with_context(|| {
+        trf!(
+            "Cannot link {} to {}",
+            "{} を {} へのハードリンクにできません",
+            target.display(),
+            keeper.display()
+        )
+    })
 }
 
 fn parent_directories<'a>(target: &'a Path, roots: &[PathBuf]) -> Vec<(&'a Path, fs::File)> {

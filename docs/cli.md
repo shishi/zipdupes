@@ -62,7 +62,7 @@ Windows では既定の `index.sqlite3` と同じフォルダーの `zipdupes.to
 | `--verification MODE` | metadata と既定の on-delete は検索で中央ディレクトリを使用。full は候補の中身も照合。変更時は全モードで再検証 |
 | `--format FORMAT` | text が既定。json は配列、jsonl は 1 行 1 結果、csv（別名 list）は見出し付き CSV |
 | `--sort ORDER` | 対話一覧の初期順。`path`・`size`（大きい順）・`kind`。既定は `display.sort` の設定 |
-| `--modify-from DIR` | 変更を許す入力ルート。複数回指定可。別名 `--delete-from`。未指定のルートにも属するパスは保護 |
+| `--modify-from DIR` | 変更を許す入力ルート。hardlink は 1 回だけ指定。ほかの操作では複数回指定可。別名 `--delete-from`。未指定のルートにも属するパスは保護 |
 | `--keep POLICY` | 既定の first は入力順。smallest と largest は書庫サイズ、oldest と newest は更新日時。保護を優先し、同順位は入力順・パス順 |
 | `--action ACTION` | delete は削除、hardlink は保存先と実体を共有、quarantine は隔離 |
 | `--quarantine-dir DIR` | 隔離先はこのオプションか `operation.quarantine_dir` で指定。同一ボリュームの既存ディレクトリ。同名があれば停止 |
@@ -83,6 +83,16 @@ zipdupes find A B C --modify-from A --modify-from C --action delete --dry-run --
 この例では A と C だけを削除候補にします。A 内・C 内・A と C の重複に加え、A と B、C と B も比較します。B 内の重複は調べません。`--cross-only` を加えると、異なる入力にまたがる組だけを調べます。
 
 `--modify-from` は検索だけでも比較範囲を絞ります。指定がなければ全入力を比較します。指定があれば、変更可能な書庫を少なくとも 1 つ含む組だけを調べます。複数書庫による包含では、変更可能な書庫を覆えるかどうかを調べます。保護側の書庫も保存先として使うので、全入力の走査は行います。
+
+### 同じフォルダー内の書庫をハードリンクに置き換える
+
+```sh
+zipdupes find A B --modify-from A --action hardlink --dry-run --format csv
+```
+
+A と B を検索し、A の直下と各サブフォルダーで、それぞれ同じフォルダーにある書庫だけを置換候補にします。A と B の間や、A の中の別々のフォルダーをまたぐ組は候補にしません。既定では書庫全体がバイト単位で一致する場合に限ります。
+
+`--modify-from` が 1 回でなければ検索前に停止します。対話中に変更先が複数ある状態で `h` を押すとエラーで終了し、`t` で操作を切り替えるとハードリンクを飛ばします。以前に保存した計画も `apply` で同じ制限を確認します。
 
 ### 一覧を保存する
 

@@ -107,6 +107,22 @@ pub fn compatible(a: &Path, b: &Path) -> Result<()> {
     if ma.mode() & 0o7777 != mb.mode() & 0o7777 {
         bail!(tr("File permissions differ", "アクセス権が異なります"));
     }
+    let parent = a
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or(Path::new("."));
+    let dir = std::ffi::CString::new(parent.as_os_str().as_bytes())?;
+    if unsafe {
+        libc::faccessat(
+            libc::AT_FDCWD,
+            dir.as_ptr(),
+            libc::W_OK | libc::X_OK,
+            libc::AT_EACCESS,
+        )
+    } != 0
+    {
+        return Err(std::io::Error::last_os_error().into());
+    }
     if xattrs(a)? != xattrs(b)? {
         bail!(tr(
             "Extended attributes or access control lists differ",
@@ -411,7 +427,6 @@ fn streams(path: &Path) -> Result<Vec<(String, i64)>> {
     if error.raw_os_error() != Some(windows_sys::Win32::Foundation::ERROR_HANDLE_EOF as i32) {
         return Err(error.into());
     }
-    out.sort();
     Ok(out)
 }
 
@@ -433,13 +448,18 @@ pub fn compatible(a: &Path, b: &Path) -> Result<()> {
             "所有者またはアクセス制御リストが異なります"
         ));
     }
+    if fa.metadata()?.permissions().readonly() {
+        bail!(tr("The target is read-only", "置換対象が読み取り専用です"));
+    }
     use windows_sys::Win32::{
         Storage::FileSystem::GetVolumeInformationByHandleW,
-        System::SystemServices::FILE_NAMED_STREAMS,
+        System::SystemServices::{
+            FILE_NAMED_STREAMS, FILE_READ_ONLY_VOLUME, FILE_SUPPORTS_HARD_LINKS,
+        },
     };
     let mut flags = 0;
     let null = std::ptr::null_mut();
-    if unsafe {
+    let known = unsafe {
         GetVolumeInformationByHandleW(
             ha,
             null,
@@ -450,15 +470,39 @@ pub fn compatible(a: &Path, b: &Path) -> Result<()> {
             null,
             0,
         )
-    } == 0
-    {
-        return Err(std::io::Error::last_os_error().into());
+    } != 0;
+    if known {
+        if flags & FILE_READ_ONLY_VOLUME != 0 {
+            bail!(tr(
+                "The volume is read-only",
+                "ボリュームが読み取り専用です"
+            ));
+        }
+        if flags & FILE_SUPPORTS_HARD_LINKS == 0 {
+            bail!(tr(
+                "The volume does not report hard link support",
+                "ボリュームがハードリンク対応を報告していません"
+            ));
+        }
+        if flags & FILE_NAMED_STREAMS == 0 {
+            return Ok(());
+        }
     }
-    if flags & FILE_NAMED_STREAMS != 0 && (streams(a)?.len() != 1 || streams(b)?.len() != 1) {
-        bail!(tr(
-            "The file contains additional data streams",
-            "追加のデータストリームが存在します"
-        ));
+    for path in [a, b] {
+        let entries = streams(path).with_context(|| {
+            trf!(
+                "Cannot check data streams for {}",
+                "データストリームを確認できません: {}",
+                path.display()
+            )
+        })?;
+        if !matches!(entries.as_slice(), [(name, _)] if name == "::$DATA") {
+            bail!(trf!(
+                "Expected only the default data stream: {}",
+                "通常のデータストリームだけのファイルを指定してください: {}",
+                path.display()
+            ));
+        }
     }
     Ok(())
 }

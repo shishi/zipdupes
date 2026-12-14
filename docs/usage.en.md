@@ -63,7 +63,13 @@ Deletion bypasses the trash. Back up your archives and stop other programs that 
 
 Before each change, zipdupes rereads both archives and checks their identities, metadata and whole-file BLAKE3 hashes. For an exact match it skips a second decompression. For equivalent archives and subsets, it verifies CRC and BLAKE3 values as it decompresses entries. Within one run it reuses verified entry data for an archive to keep only after its whole-file hash matches again. For a subset match, only the archive whose contents the other archive covers qualifies for deletion. zipdupes never acts automatically on partial matches or matches that require several archives to cover one target.
 
-Hard links share data and attributes. Editing either path affects both. If you allow links between equivalent archives, the target also takes on the other archive’s internal names, layout and compression method. Even the protected file’s link count and change time will change.
+Hard links share data and attributes. Editing either path affects both. If you allow links between equivalent archives, the target also takes on the other archive’s internal names, layout and compression method. The link count and change time of the archive you keep also change.
+
+Before replacing any files, zipdupes checks the parent directories and attributes of all pairs. A dry run creates no links. Share restrictions or link count limits can still prevent creation during execution. On Windows, if the volume reports its capabilities, zipdupes rejects read-only volumes and volumes that do not report hard link support during the dry run. If the volume information is unavailable, zipdupes checks both archives’ data streams directly and stops if it cannot verify them.
+
+If an SMB share does not let zipdupes verify that the temporary link points to the archive you keep, it stops before replacement. It reports the path of any unverified temporary link it leaves behind on standard error.
+
+After an error, check the reported paths and any completed replacements before running another dry run. Completed replacements remain in place. No later operations run.
 
 ## View a saved plan
 

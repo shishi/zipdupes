@@ -1,7 +1,14 @@
 use crate::language::tr;
 use clap::ValueEnum;
 use serde::{Deserialize, Serialize};
-use std::{path::PathBuf, sync::Arc};
+use std::{
+    path::{Path, PathBuf},
+    sync::Arc,
+};
+
+pub fn same_parent(a: &Path, b: &Path) -> bool {
+    a.parent().is_some_and(|parent| Some(parent) == b.parent())
+}
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct Stamp {

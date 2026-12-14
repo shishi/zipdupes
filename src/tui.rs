@@ -112,20 +112,25 @@ fn eligible(items: &[Archive], modifiable: &[bool], row: &Row, action: Action) -
         return action == Action::Delete && matches!(row.kind, Kind::Partial | Kind::UnionSubset);
     }
     if action == Action::Hardlink {
+        let [keeper] = row.keepers.as_slice() else {
+            return false;
+        };
+        let Some(keeper) = items.get(*keeper) else {
+            return false;
+        };
+        if !same_parent(&target.path, &keeper.path) {
+            return false;
+        }
         if row.kind == Kind::Equivalent && row.equivalent_link {
             return true;
         }
         if row.kind != Kind::Identical {
             return false;
         }
-        if let Some(th) = &target.hash {
-            for keeper in &row.keepers {
-                if let Some(kh) = items.get(*keeper).and_then(|a| a.hash.as_ref())
-                    && kh != th
-                {
-                    return false;
-                }
-            }
+        if let (Some(th), Some(kh)) = (&target.hash, &keeper.hash)
+            && th != kh
+        {
+            return false;
         }
     }
     true
@@ -596,10 +601,10 @@ impl<'a> State<'a> {
         });
     }
 
-    fn cycle_action(&mut self) {
+    fn cycle_action(&mut self, allow_hardlink: bool) {
         let next = match *self.action {
-            Action::Delete => Action::Hardlink,
-            Action::Hardlink => Action::Quarantine,
+            Action::Delete if allow_hardlink => Action::Hardlink,
+            Action::Delete | Action::Hardlink => Action::Quarantine,
             Action::Quarantine => Action::Delete,
         };
         self.set_action(next);
@@ -1003,10 +1008,17 @@ pub fn select(
     manual: &[Choice],
     modifiable: &[bool],
     action: &mut Action,
-    allow: bool,
-    sort: Sort,
+    find: &crate::Find,
 ) -> Result<Vec<Choice>> {
-    let mut state = State::new(items, modifiable, action, safe, manual, allow, sort);
+    let mut state = State::new(
+        items,
+        modifiable,
+        action,
+        safe,
+        manual,
+        find.allow_equivalent_hardlinks,
+        find.sort,
+    );
     let mut out = io::stderr();
     let _guard = Guard::new(&mut out)?;
     loop {
@@ -1117,9 +1129,12 @@ pub fn select(
                 state.rebuild();
             }
             KeyCode::Char('d') => state.set_action(Action::Delete),
-            KeyCode::Char('h') => state.set_action(Action::Hardlink),
+            KeyCode::Char('h') => {
+                find.check_hardlink_scope()?;
+                state.set_action(Action::Hardlink);
+            }
             KeyCode::Char('v') => state.set_action(Action::Quarantine),
-            KeyCode::Char('t') => state.cycle_action(),
+            KeyCode::Char('t') => state.cycle_action(find.check_hardlink_scope().is_ok()),
             KeyCode::Char('n') => state.jump_search(true),
             KeyCode::Char('N') => state.jump_search(false),
             KeyCode::Enter if !state.selected_targets().is_empty() => {
@@ -1193,6 +1208,34 @@ mod tests {
             );
             assert_eq!(state.selected.contains(&1), allow);
             assert!(state.main_lines(100, 24).last().unwrap().contains(hint));
+        }
+    }
+
+    #[test]
+    fn switching_to_hardlink_excludes_other_directories() {
+        let items = [
+            archive("a.zip", "1", 10, 1, 10, None),
+            archive("sub/b.zip", "2", 10, 1, 10, None),
+        ];
+        for kind in [Kind::Identical, Kind::Equivalent] {
+            let choices = [Choice {
+                target: 1,
+                keepers: vec![0],
+                kind,
+            }];
+            let mut action = Action::Delete;
+            let mut state = State::new(
+                &items,
+                &[true, true],
+                &mut action,
+                &choices,
+                &[],
+                true,
+                Sort::Path,
+            );
+            assert_eq!(state.results().len(), 1);
+            state.set_action(Action::Hardlink);
+            assert!(state.results().is_empty());
         }
     }
 
