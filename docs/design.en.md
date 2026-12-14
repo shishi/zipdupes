@@ -20,6 +20,24 @@ Candidate searches do not decompress entries. Full verification checks the size,
 
 ## Index and history
 
+### Index database location and what `apply` runs
+
+Unless you specify `--db`, zipdupes uses the same SQLite file regardless of which folders you search.
+
+| Environment | Default path |
+|---|---|
+| Linux with `XDG_DATA_HOME` set | `$XDG_DATA_HOME/zipdupes/index.sqlite3` |
+| Linux with `XDG_DATA_HOME` unset | `~/.local/share/zipdupes/index.sqlite3` |
+| Windows | `%LOCALAPPDATA%\zipdupes\index.sqlite3` |
+
+A normal search updates the index and leaves any saved plan intact. `find --dry-run` also saves the verified plan in the same database, even when you export the list with `--format csv`. It saves no plan if there are no targets or any operation requires interactive confirmation. With `find --no-db`, zipdupes keeps the index and plan in memory only.
+
+**With no arguments, `zipdupes apply` reads the plan from the default database and runs all remaining operations without prompting.** It does not read a CSV file. If you used `--db PATH` for the dry run, specify the same file for `show` and `apply`. Use `zipdupes show` to check the targets before you proceed.
+
+`apply --csv PATH` selects only the rows in the CSV file from the saved deletion plan. zipdupes reads the permitted roots and verification hashes from the database, so a CSV file alone cannot replace a missing plan.
+
+### SQLite schema and history
+
 The `db` module tracks the SQLite schema version in `user_version`. Initialization upgrades version 0 to version 1 in a single transaction. The module rejects unknown versions. Most commands take an exclusive lock on a file next to the database. `show` opens the database for reading only and takes a shared lock if the lock file exists. A lock conflict stops the command. Writes use write-ahead logging (WAL). Keep the database on local storage because network storage may not guarantee locking.
 
 | Tables | Data |
@@ -34,7 +52,7 @@ The `db` module tracks the SQLite schema version in `user_version`. Initializati
 | saved_plan | Plan creation time, input directories, permitted roots, and pending operations |
 | operations, destinations, pending_links | Operation time, target, file identity, status, destinations, and temporary link names |
 
-`history::init` adds `saved_plan` to existing databases and keeps `user_version` at 1. Each database holds at most one plan. A CSV file selects deletions within that plan. zipdupes reads the permitted roots and verification hashes from the database.
+`history::init` adds `saved_plan` to existing databases and keeps `user_version` at 1. Each database holds at most one plan. When you run `find` with `--dry-run`, `--auto`, or `--interactive`, zipdupes discards the previous plan in that database before scanning.
 
 At the start of a scan, zipdupes records `started` in `scans`. Once the scan and any required decompression checks finish, it records `partial` if there were warnings or `complete` otherwise. If the scan or a decompression check fails or stops early, the status remains `started`. Saving the plan and running file operations have no effect on the scan status, even if those steps fail.
 

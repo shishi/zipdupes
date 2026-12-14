@@ -16,6 +16,24 @@ compare は CRC32 と展開後サイズの組ごとに書庫番号を列挙し�
 
 ## 索引と履歴
 
+### 索引 DB の保存先と `apply` の実行対象
+
+`--db` を省くと、zipdupes は検索するフォルダーにかかわらず、次の SQLite ファイルを使います。
+
+| 環境 | 既定の保存先 |
+|---|---|
+| Linux（`XDG_DATA_HOME` を設定済み） | `$XDG_DATA_HOME/zipdupes/index.sqlite3` |
+| Linux（`XDG_DATA_HOME` が未設定） | `~/.local/share/zipdupes/index.sqlite3` |
+| Windows | `%LOCALAPPDATA%\zipdupes\index.sqlite3` |
+
+通常検索は索引を更新し、保存済みの計画をそのまま残します。`find --dry-run` は検証済みの計画も同じ DB に保存します。対象が 0 件の場合や対話での確認が必要な操作を含む場合は、計画を保存しません。`--format csv` で一覧を出力しても保存先は変わりません。`find --no-db` では索引も計画もディスクに残りません。
+
+**引数なしの `zipdupes apply` は既定の DB から計画を読み、残りの全件を確認なしで実行します。** CSV は読みません。ドライランで `--db PATH` を指定した場合は、`show` と `apply` でも同じファイルを指定してください。実行前に `zipdupes show` で対象を確認できます。
+
+`apply --csv PATH` は DB の削除計画から CSV に記載した行だけを選びます。変更可能な範囲と照合用のハッシュは DB から読み取るため、保存した計画がなければ CSV があっても実行できません。
+
+### SQLite の構成と履歴
+
 db の SQLite スキーマは user_version で管理します。初期化はバージョン 0 から 1 へのトランザクションです。未知の版を拒否します。通常は DB に隣接する lock ファイルに排他ロックを取ります。`show` は DB を読み取り専用で開き、lock ファイルがあれば共有ロックを取ります。ロックが競合すると停止します。書き込みには WAL を使用します。ネットワーク上の DB はロックを保証できないため、ローカルに配置します。
 
 | 関係 | 記録する事実 |
@@ -30,7 +48,7 @@ db の SQLite スキーマは user_version で管理します。初期化はバ�
 | saved_plan | 計画の作成日時・入力ディレクトリ・変更を許可した範囲・未実行の操作 |
 | operations, destinations, pending_links | 操作日時・対象・実体・状態、保存先、一時リンク名 |
 
-`history::init` は既存の DB にも `saved_plan` を追加し、`user_version` を 1 に保ちます。DB ごとに計画は 1 件だけです。CSV はその計画から削除対象を選ぶために使います。変更範囲や照合用のハッシュは DB から読み取ります。
+`history::init` は既存の DB にも `saved_plan` を追加し、`user_version` を 1 に保ちます。各 DB に保存できる計画は 1 件です。`find` に `--dry-run`・`--auto`・`--interactive` のいずれかを指定すると、走査前にその DB に保存済みの計画を破棄します。
 
 走査開始時に `scans` に `started` を記録します。必要な展開検証まで走査が終わると、警告があれば `partial`、なければ `complete` に更新します。走査や展開検証に失敗した場合や中断した場合は `started` のまま残ります。その後の計画保存やファイル操作の成否は走査状態に影響しません。
 
