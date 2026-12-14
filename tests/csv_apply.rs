@@ -1,4 +1,6 @@
-use std::{fs, io::Write, process::Command};
+mod common;
+
+use std::{fs, io::Write};
 use zip::{ZipWriter, write::SimpleFileOptions};
 
 #[test]
@@ -17,8 +19,7 @@ fn csv_deletes_only_selected_preview_rows_in_batches() {
     fs::hard_link(&one, &two).unwrap();
 
     let run = |args: &[&str], success: bool| {
-        let out = Command::new(env!("CARGO_BIN_EXE_zipdupes"))
-            .current_dir(root)
+        let out = common::zipdupes(root)
             .args(args)
             .args(["--db", "state.db"])
             .output()

@@ -1,4 +1,4 @@
-use crate::language::{tr, trf};
+use crate::language::{self, tr, trf};
 use crate::model::*;
 use anyhow::Result;
 use crossterm::{
@@ -61,7 +61,8 @@ struct State<'a> {
     items: &'a [Archive],
     modifiable: &'a [bool],
     action: &'a mut Action,
-    hardlink_hint: &'static str,
+    allow_equivalent_hardlinks: bool,
+    language_error: Option<io::Error>,
     rows: Vec<Row>,
     groups: Vec<Group>,
     selected: HashSet<usize>,
@@ -364,11 +365,8 @@ impl<'a> State<'a> {
             items,
             modifiable,
             action,
-            hardlink_hint: if allow {
-                tr("identical or equivalent", "同一・等価")
-            } else {
-                tr("identical only", "同一のみ")
-            },
+            allow_equivalent_hardlinks: allow,
+            language_error: None,
             rows,
             groups: Vec::new(),
             selected: HashSet::new(),
@@ -673,6 +671,10 @@ impl<'a> State<'a> {
                 "Keys  [ ] Scroll sideways  ↑↓ Scroll vertically",
                 "キー一覧  [ ] 横移動  ↑↓ 縦移動",
             ),
+            tr(
+                "l  Switch to Japanese and save for future runs",
+                "l: 英語に切り替え、次回起動時の設定として保存",
+            ),
             tr("↑/↓ or j/k  Move", "↑/↓・j/k: 移動"),
             tr(
                 "Space  Toggle selection for eligible targets",
@@ -787,15 +789,33 @@ impl<'a> State<'a> {
         } else {
             estimate(self.items, &targets)
         };
+        let instructions = tr(
+            "[ ] Scroll sideways. Safe targets start selected. Select manual targets individually for deletion. Protected archives and archives to keep are ineligible.",
+            "[ ] で横移動。安全は初期選択済み / 手動(部分・複数書庫による包含)は削除時のみ個別選択 / 保護・保存先は選択不可",
+        );
+        let hints = if self.searching {
+            instructions.to_string()
+        } else if let Some(error) = &self.language_error {
+            let error = clean(&error.to_string());
+            trf!(
+                "Could not save the display language to zipdupes.ini. {error}",
+                "表示言語を zipdupes.ini に保存できませんでした。{error}"
+            )
+        } else {
+            let language = tr("l 日本語 (save)  ? Help", "l English (保存)  ? キー");
+            format!("{language}  {instructions}")
+        };
         let mut lines = vec![
             trf!(
-                "zipdupes  Action: {}  Selected: {}  Rows: {}", "zipdupes 動作:{} 選択:{}件 対象:{}行",
+                "zipdupes  Action: {}  Selected: {}  Rows: {}",
+                "zipdupes 動作:{} 選択:{}件 対象:{}行",
                 self.action.label(),
                 targets.len(),
                 self.rows.len()
             ),
             trf!(
-                "Estimated savings: {} logical, {} physical (last link only)  Sort: {}  Search: {}", "削減見込み 論理:{} 物理:{} (最後のリンクのみ) ソート:{} 検索:{}",
+                "Estimated savings: {} logical, {} physical (last link only)  Sort: {}  Search: {}",
+                "削減見込み 論理:{} 物理:{} (最後のリンクのみ) ソート:{} 検索:{}",
                 fmt_size(logical),
                 fmt_size(physical),
                 self.sort.label(),
@@ -805,8 +825,7 @@ impl<'a> State<'a> {
                     self.query.clone()
                 }
             ),
-            tr("[ ] Scroll sideways. Safe targets start selected. Select manual targets individually for deletion. Protected archives and archives to keep are ineligible.", "[ ] で横移動。安全は初期選択済み / 手動(部分・複数書庫による包含)は削除時のみ個別選択 / 保護・保存先は選択不可")
-                .to_string(),
+            hints,
         ];
         let body_len = height.saturating_sub(5).max(1);
         let visible = self.visible_lines();
@@ -942,10 +961,15 @@ impl<'a> State<'a> {
                 self.query
             ));
         } else {
+            let hardlink_hint = if self.allow_equivalent_hardlinks {
+                tr("identical or equivalent", "同一・等価")
+            } else {
+                tr("identical only", "同一のみ")
+            };
             lines.push(trf!(
                 "d Delete  h Hard link ({})  v Quarantine  Current: {}",
                 "d:削除 h:リンク({}) v:隔離 現在:{}",
-                self.hardlink_hint,
+                hardlink_hint,
                 self.action.label()
             ));
         }
@@ -1079,6 +1103,13 @@ pub fn select(
             KeyCode::Esc | KeyCode::Char('q') => return Ok(Vec::new()),
             KeyCode::Char('/') => state.searching = true,
             KeyCode::Char('?') => state.help = true,
+            KeyCode::Char('l')
+                if !key
+                    .modifiers
+                    .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT) =>
+            {
+                state.language_error = language::switch_and_save().err();
+            }
             KeyCode::Down | KeyCode::Char('j') => state.move_by(1),
             KeyCode::Up | KeyCode::Char('k') => state.move_by(-1),
             KeyCode::PageDown => {

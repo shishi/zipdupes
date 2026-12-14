@@ -4,9 +4,23 @@
 
 ## Display language
 
-zipdupes defaults to English regardless of your system language. Use the global option `--lang ja` for Japanese or `--lang en` for English. For example, `zipdupes --lang ja --help` shows command descriptions in Japanese.
+The global option `--lang ja` (Japanese) or `--lang en` (English) overrides the saved language for one run. For example, `zipdupes --lang ja --help` shows command descriptions in Japanese. With no option or saved preference, zipdupes uses English regardless of the system language.
 
-With `--lang ja`, `verify` also displays its results in Japanese. Use `--lang en` in scripts that read status codes such as `MODIFIED`.
+Press `l` (lowercase L) in the interactive list to switch languages and save your choice.
+
+- On Windows, zipdupes saves the setting in `%APPDATA%\zipdupes\zipdupes.ini`.
+- On Linux, it uses `~/.config/zipdupes/zipdupes.ini`. If `XDG_CONFIG_HOME` is an absolute path, it uses `$XDG_CONFIG_HOME/zipdupes/zipdupes.ini` instead.
+
+You can also edit the file directly. Save it as UTF-8. This example selects Japanese. Replace `ja` with `en` for English.
+
+```ini
+[display]
+lang=ja
+```
+
+If saving fails, the current screen still switches languages. Check the error shown in the list. zipdupes reads symbolic links to settings files but does not replace them.
+
+In Japanese, `verify` also displays its results in Japanese. Use `--lang en` in scripts that read status codes such as `MODIFIED`.
 
 The display language does not affect CSV, JSON, or JSONL output. CSV headers and values such as `削除` (delete) stay in Japanese.
 

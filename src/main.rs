@@ -54,8 +54,16 @@ struct Cli {
     stats: bool,
     #[arg(long, global = true)]
     threads: Option<std::num::NonZeroUsize>,
-    #[arg(long, global = true, value_enum, default_value = "en", help = tr("Display language", "表示言語"))]
-    lang: Lang,
+    #[arg(
+        long,
+        global = true,
+        value_enum,
+        help = tr(
+            "Display language for this run. Overrides zipdupes.ini. Uses English if neither is set.",
+            "今回の表示言語。zipdupes.ini より優先し、どちらも未設定なら英語になります"
+        )
+    )]
+    lang: Option<Lang>,
 }
 #[derive(Subcommand)]
 enum Command {
@@ -303,7 +311,7 @@ fn main() -> std::process::ExitCode {
 }
 fn run() -> Result<()> {
     let mut args: Vec<_> = std::env::args_os().collect();
-    language::set_from_args(&args);
+    language::initialize(&args);
     let mut tokens = args.iter().enumerate().skip(1);
     while let Some((index, arg)) = tokens.next() {
         match arg.to_string_lossy().as_ref() {

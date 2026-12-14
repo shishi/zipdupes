@@ -13,7 +13,7 @@ exe = Path(sys.argv[1]).resolve()
 
 
 def run(*args, fail=False):
-    r = subprocess.run([exe, *args, "--db", db], capture_output=True, timeout=20)
+    r = subprocess.run([exe, *args, "--lang", "en", "--db", db], capture_output=True, timeout=20)
     assert (r.returncode != 0) == fail, (args, r.returncode, r.stderr)
     return r
 
@@ -217,7 +217,7 @@ with tempfile.TemporaryDirectory() as tmp:
         with zipfile.ZipFile(x, "w", zipfile.ZIP_DEFLATED) as z:
             z.writestr("large", bytes(64 * 1024 * 1024))
         run("baseline", "accept", a)
-        proc = subprocess.Popen([exe, "verify", a, "--deep", "--db", db], stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        proc = subprocess.Popen([exe, "verify", a, "--deep", "--lang", "en", "--db", db], stdout=subprocess.PIPE, stderr=subprocess.PIPE)
         limit = time.monotonic() + 10
         expanding = False
         while proc.poll() is None and time.monotonic() < limit:

@@ -1,4 +1,6 @@
-use std::{fs, io::Write, path::Path, process::Command};
+mod common;
+
+use std::{fs, io::Write, path::Path};
 use zip::{ZipWriter, write::SimpleFileOptions};
 
 fn zip(p: &Path, entries: &[(&str, &str)]) {
@@ -17,8 +19,7 @@ fn prior_scan_never_masks_modified_data() {
     let f = dir.join("one.zip");
     zip(&f, &[("a", "before")]);
     let run = |args: &[&str]| {
-        let out = Command::new(env!("CARGO_BIN_EXE_zipdupes"))
-            .current_dir(dir)
+        let out = common::zipdupes(dir)
             .args(args)
             .args(["--db", "state.db"])
             .output()
@@ -42,8 +43,7 @@ fn changed_or_missing_keeper_never_authorizes_deletion() {
     fs::copy(&target, &keep).unwrap();
     let before = fs::read(&target).unwrap();
     let invoke = |args: &[&str]| {
-        Command::new(env!("CARGO_BIN_EXE_zipdupes"))
-            .current_dir(dir)
+        common::zipdupes(dir)
             .args(args)
             .args(["--db", "state.db"])
             .output()
@@ -70,8 +70,7 @@ fn changed_or_missing_keeper_never_authorizes_deletion() {
 #[test]
 fn deepen_warning_matches_stats_and_scan_state() {
     fn run(dir: &Path, args: &[&str]) -> (usize, u64, String) {
-        let out = Command::new(env!("CARGO_BIN_EXE_zipdupes"))
-            .current_dir(dir)
+        let out = common::zipdupes(dir)
             .args(args)
             .args(["--db", "state.db", "--stats"])
             .output()
@@ -128,11 +127,7 @@ fn deepen_warning_matches_stats_and_scan_state() {
 }
 
 fn run_success(dir: &Path, args: &[&str]) -> (String, String) {
-    let out = Command::new(env!("CARGO_BIN_EXE_zipdupes"))
-        .current_dir(dir)
-        .args(args)
-        .output()
-        .unwrap();
+    let out = common::zipdupes(dir).args(args).output().unwrap();
     let stderr = String::from_utf8(out.stderr).unwrap();
     assert!(out.status.success(), "{stderr}");
     (String::from_utf8(out.stdout).unwrap(), stderr)
@@ -151,11 +146,7 @@ fn stats_results(stderr: &str) -> u64 {
 }
 
 fn run_failure(dir: &Path, args: &[&str]) -> String {
-    let out = Command::new(env!("CARGO_BIN_EXE_zipdupes"))
-        .current_dir(dir)
-        .args(args)
-        .output()
-        .unwrap();
+    let out = common::zipdupes(dir).args(args).output().unwrap();
     assert!(!out.status.success(), "{args:?} {out:?}");
     String::from_utf8(out.stderr).unwrap()
 }
@@ -484,8 +475,7 @@ fn modify_from_skips_protected_pairs_before_hashing_and_expansion() {
     zip(&dir.join("B/one.zip"), &[("f", "shared")]);
     fs::copy(dir.join("B/one.zip"), dir.join("C/two.zip")).unwrap();
     let stats = |extra: &[&str]| {
-        let result = Command::new(env!("CARGO_BIN_EXE_zipdupes"))
-            .current_dir(dir)
+        let result = common::zipdupes(dir)
             .args([
                 "find",
                 "B",
@@ -551,8 +541,7 @@ fn quarantine_rejects_another_volume_before_writing() {
                 "state.db",
             ],
         );
-        let out = Command::new(env!("CARGO_BIN_EXE_zipdupes"))
-            .current_dir(dir)
+        let out = common::zipdupes(dir)
             .args([
                 "find",
                 ".",
@@ -573,8 +562,7 @@ fn quarantine_rejects_another_volume_before_writing() {
             !out.status.success() && err.contains("different volume"),
             "{mode:?}: {err}"
         );
-        let apply = Command::new(env!("CARGO_BIN_EXE_zipdupes"))
-            .current_dir(dir)
+        let apply = common::zipdupes(dir)
             .args(["apply", "--db", "state.db"])
             .output()
             .unwrap();

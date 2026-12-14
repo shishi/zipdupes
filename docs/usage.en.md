@@ -31,7 +31,15 @@ zipdupes.exe find A B --format json
 
 ## Choose a display language
 
-zipdupes uses English by default. To see search results in Japanese, run `zipdupes A B --lang ja`. See [Display language](cli.en.md#display-language) for help and output formats.
+To open the interactive list without changing archives or a saved plan, run the following command. Replace `A` with a folder, which can be empty. The `--dry-run` option prevents deletion, and `--no-db` leaves your existing index untouched.
+
+```sh
+zipdupes find A --modify-from A --action delete --interactive --dry-run --no-db
+```
+
+zipdupes starts in English by default. In the interactive list, press `l` (lowercase L) to switch to Japanese. Press it again to return to English. zipdupes saves your choice immediately and shows an error if it cannot save. Pressing `q` cancels archive operations and keeps the saved preference.
+
+For Japanese on a single run, use `zipdupes A B --lang ja`. See [Display language](cli.en.md#display-language) for the configuration file location and format.
 
 ## Reading the results
 

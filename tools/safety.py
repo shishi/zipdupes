@@ -19,7 +19,7 @@ def write(path, *contents, prefix="p", compression=0):
 
 
 def run(*args, fail=False):
-    r = subprocess.run([exe, *args], capture_output=True, timeout=10)
+    r = subprocess.run([exe, *args, "--lang", "en"], capture_output=True, timeout=10)
     assert (r.returncode != 0) == fail, (args, r.returncode, r.stderr)
     return r.stdout
 
