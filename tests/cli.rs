@@ -78,7 +78,7 @@ fn deepen_warning_matches_stats_and_scan_state() {
             .unwrap();
         let err = String::from_utf8_lossy(&out.stderr);
         assert!(out.status.success(), "{err}");
-        let warnings = err.lines().filter(|l| l.starts_with("警告:")).count();
+        let warnings = err.lines().filter(|l| l.starts_with("Warning:")).count();
         let stats = err
             .lines()
             .find_map(|l| l.strip_prefix("STATS "))
@@ -235,14 +235,14 @@ fn empty_delete_preview_replaces_the_previous_plan() {
     assert_eq!(stats_results(&log), 0);
     assert_eq!(csv, "操作,分類,対象,残す書庫,対象サイズ(B)\r\n");
     let (text, _) = run_success(dir, &["show", "--db", "state.db"]);
-    assert!(text.contains("計画 0 件"));
+    assert!(text.contains("Planned operations: 0"));
     assert_eq!(
         run_success(dir, &["show", "--format", "csv", "--db", "state.db"]).0,
         csv
     );
     run_success(dir, &["apply", "--dry-run", "--db", "state.db"]);
     let err = run_failure(dir, &["apply", "--db", "state.db"]);
-    assert!(err.contains("対象が 0 件"));
+    assert!(err.contains("contains no targets"));
     assert_eq!(run_success(dir, &["show", "--db", "state.db"]).0, text);
     assert!(dir.join("a.zip").exists() && dir.join("b.zip").exists());
 }
@@ -277,8 +277,8 @@ fn csv_delete_plan_skips_partial_only_archives_unless_full() {
     };
     let (plan, log) = run("on-delete");
     assert_eq!(log.matches("--verification full").count(), 1, "{log}");
-    assert!(log.contains("完全一致・内容一致・包含"), "{log}");
-    assert!(log.contains("破損していても警告は出ません"), "{log}");
+    assert!(log.contains("identical, equivalent, or contained"), "{log}");
+    assert!(log.contains("cannot warn about corrupt entries"), "{log}");
     assert_eq!(stats(&log)["expanded"], 2);
     assert_eq!(stats(&log)["candidates"], 3);
     assert_eq!(stats(&log)["paths"], 3);
@@ -293,7 +293,7 @@ fn csv_delete_plan_skips_partial_only_archives_unless_full() {
 fn find_help_explains_csv_verification_limits() {
     let dir = tempfile::tempdir().unwrap();
     let (help, _) = run_success(dir.path(), &["find", "--help"]);
-    assert!(help.contains("破損していても警告は出ません"));
+    assert!(help.contains("cannot warn about corrupt entries"));
     assert!(help.contains("--verification full"));
 }
 
@@ -570,7 +570,7 @@ fn quarantine_rejects_another_volume_before_writing() {
             .unwrap();
         let err = String::from_utf8_lossy(&out.stderr);
         assert!(
-            !out.status.success() && err.contains("ボリューム"),
+            !out.status.success() && err.contains("different volume"),
             "{mode:?}: {err}"
         );
         let apply = Command::new(env!("CARGO_BIN_EXE_zipdupes"))

@@ -3,6 +3,7 @@ mod compare;
 mod db;
 mod execute;
 mod history;
+mod language;
 mod model;
 mod os;
 mod planner;
@@ -13,6 +14,7 @@ use anyhow::{Context, Result, ensure};
 use clap::{Args, Parser, Subcommand, ValueEnum};
 use db::{Db, encode};
 use execute::Plan;
+use language::{Lang, tr, trf};
 use model::*;
 use rusqlite::params;
 use serde_json::json;
@@ -26,14 +28,20 @@ use std::{
 
 static CANCEL: AtomicBool = AtomicBool::new(false);
 fn check() -> Result<()> {
-    ensure!(!CANCEL.load(Ordering::Relaxed), "処理を中止しました");
+    ensure!(
+        !CANCEL.load(Ordering::Relaxed),
+        tr("Operation cancelled", "処理を中止しました")
+    );
     Ok(())
 }
 
 #[derive(Parser)]
 #[command(
     version,
-    about = "ZIP・CBZ の重複と包含を検索します。find は省略できます。"
+    about = tr(
+        "Find duplicate and contained ZIP and CBZ archives. You can omit find.",
+        "ZIP・CBZ の重複と包含を検索します。find は省略できます。"
+    )
 )]
 struct Cli {
     #[command(subcommand)]
@@ -46,44 +54,61 @@ struct Cli {
     stats: bool,
     #[arg(long, global = true)]
     threads: Option<std::num::NonZeroUsize>,
+    #[arg(long, global = true, value_enum, default_value = "en", help = tr("Display language", "表示言語"))]
+    lang: Lang,
 }
 #[derive(Subcommand)]
 enum Command {
-    #[command(about = "重複・包含候補を表示し、指定時のみ変更します")]
+    #[command(about = tr(
+        "Show duplicate and contained archives. Changes require an explicit action.",
+        "重複・包含候補を表示し、指定時のみ変更します"
+    ))]
     Find(Box<Find>),
-    #[command(about = "書庫を索引に登録します")]
+    #[command(about = tr("Add archives to the index", "書庫を索引に登録します"))]
     Scan(Input),
-    #[command(about = "保存した基準と照合します")]
+    #[command(about = tr("Check archives against the saved baseline", "保存した基準と照合します"))]
     Verify {
         #[command(flatten)]
         input: Input,
         #[arg(long)]
         deep: bool,
     },
-    #[command(about = "検証基準を登録します")]
+    #[command(about = tr("Save a verification baseline", "検証基準を登録します"))]
     Baseline {
         #[command(subcommand)]
         command: Baseline,
     },
-    #[command(about = "索引の件数を確認、または整理します")]
+    #[command(about = tr("Inspect or prune the index", "索引の件数を確認、または整理します"))]
     Db {
         #[command(subcommand)]
         command: Admin,
     },
-    #[command(about = "書庫を再検証せず、DB に残る計画を表示します")]
+    #[command(about = tr(
+        "Show the saved plan without rechecking archives",
+        "書庫を再検証せず、DB に残る計画を表示します"
+    ))]
     Show {
         #[arg(long, value_enum, default_value = "text")]
         format: ShowFormat,
     },
-    #[command(about = "同じ DB の最新の予行結果を再検証して実行します")]
+    #[command(about = tr(
+        "Recheck and execute the latest dry-run plan from the same database",
+        "同じ DB の最新の予行結果を再検証して実行します"
+    ))]
     Apply {
         #[arg(
             long,
             value_name = "PATH",
-            help = "削除予行の CSV に残した行だけを選択します"
+            help = tr(
+                "Select only the rows left in the deletion dry-run CSV",
+                "削除予行の CSV に残した行だけを選択します"
+            )
         )]
         csv: Option<PathBuf>,
-        #[arg(long, help = "選択した操作を再検証し、計画と書庫を維持します")]
+        #[arg(long, help = tr(
+            "Recheck the selected operations and keep the plan and archives intact",
+            "選択した操作を再検証し、計画と書庫を維持します"
+        ))]
         dry_run: bool,
     },
 }
@@ -119,7 +144,10 @@ enum Format {
     Jsonl,
     #[value(
         alias = "list",
-        help = "見出し付き CSV（別名 list）。予行時は検証済みの操作だけを出力"
+        help = tr(
+            "CSV with headers (alias list). A dry run reports only verified operations.",
+            "見出し付き CSV（別名 list）。予行時は検証済みの操作だけを出力"
+        )
     )]
     Csv,
 }
@@ -130,9 +158,16 @@ enum Verification {
     Full,
 }
 
-const CSV_DELETE_SCOPE: &str = "CSV の削除予行では、通常は完全一致・内容一致・包含の可能性がある組だけを展開して検証します。\
-    展開しない書庫の内部ファイルが破損していても警告は出ません。\
-    部分重複の候補も検証するには --verification full を指定してください。";
+fn csv_delete_scope() -> &'static str {
+    tr(
+        "By default, a CSV deletion dry run extracts and checks only archives that may be \
+         identical, equivalent, or contained. It cannot warn about corrupt entries in archives \
+         it skips. Use --verification full to check possible partial overlaps too.",
+        "CSV の削除予行では、通常は完全一致・内容一致・包含の可能性がある組だけを展開して検証します。\
+         展開しない書庫の内部ファイルが破損していても警告は出ません。\
+         部分重複の候補も検証するには --verification full を指定してください。",
+    )
+}
 
 #[derive(Args)]
 struct Find {
@@ -142,7 +177,7 @@ struct Find {
     filters: Filters,
     #[arg(long, default_value = "text")]
     format: Format,
-    #[arg(long, default_value = "on-delete", help = CSV_DELETE_SCOPE)]
+    #[arg(long, default_value = "on-delete", help = csv_delete_scope())]
     verification: Verification,
     #[arg(long, visible_alias = "delete-from")]
     modify_from: Vec<PathBuf>,
@@ -160,7 +195,10 @@ struct Find {
     auto: bool,
     #[arg(
         long,
-        help = "書庫を変更せず、検証済みの計画を DB に保存します（--no-db を除く）"
+        help = tr(
+            "Keep archives intact and save the verified plan to the database unless --no-db is set",
+            "書庫を変更せず、検証済みの計画を DB に保存します（--no-db を除く）"
+        )
     )]
     dry_run: bool,
 }
@@ -168,7 +206,10 @@ fn database(cli: &Cli) -> Result<(Db, Option<fs::File>)> {
     if cli.no_db {
         ensure!(
             matches!(cli.cmd, Command::Find(_)),
-            "このコマンドには DB が必要です"
+            tr(
+                "This command requires a database",
+                "このコマンドには DB が必要です"
+            )
         );
         return Ok((db::open(None)?, None));
     }
@@ -182,27 +223,44 @@ fn database(cli: &Cli) -> Result<(Db, Option<fs::File>)> {
                 .map(PathBuf::from)
                 .or_else(|| std::env::var_os("HOME").map(|p| PathBuf::from(p).join(".local/share")))
         }
-        .context("--db で保存先を指定してください")?;
+        .context(tr(
+            "Specify the database path with --db",
+            "--db で保存先を指定してください",
+        ))?;
         base.join("zipdupes/index.sqlite3")
     };
-    let dir = p.parent().context("DB のパスが不正です")?;
+    let dir = p
+        .parent()
+        .context(tr("Invalid database path", "DB のパスが不正です"))?;
     let read_only = matches!(cli.cmd, Command::Show { .. });
     if read_only {
-        ensure!(p.is_file(), "保存済みの DB がありません: {}", p.display());
+        ensure!(
+            p.is_file(),
+            trf!(
+                "No database exists at {}",
+                "保存済みの DB がありません: {}",
+                p.display()
+            )
+        );
     } else {
         fs::create_dir_all(dir)?;
     }
     os::local_db(&dir.canonicalize()?)?;
     if let Ok(m) = fs::symlink_metadata(&p) {
-        ensure!(m.is_file() && !os::is_link(&m), "DB の保存先が不正です");
+        ensure!(
+            m.is_file() && !os::is_link(&m),
+            tr("Invalid database file", "DB の保存先が不正です")
+        );
     }
     let mut lock = p.as_os_str().to_owned();
     lock.push(".lock");
     if read_only {
         let lock = match fs::File::open(lock) {
             Ok(file) => {
-                file.try_lock_shared()
-                    .context("別の処理が DB を使用中です")?;
+                file.try_lock_shared().context(tr(
+                    "Another process is using the database",
+                    "別の処理が DB を使用中です",
+                ))?;
                 Some(file)
             }
             Err(e) if e.kind() == io::ErrorKind::NotFound => None,
@@ -211,7 +269,10 @@ fn database(cli: &Cli) -> Result<(Db, Option<fs::File>)> {
         let conn =
             rusqlite::Connection::open_with_flags(&p, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)?;
         let version: i64 = conn.query_row("PRAGMA user_version", [], |row| row.get(0))?;
-        ensure!(version == 1, "未対応の DB バージョンです");
+        ensure!(
+            version == 1,
+            tr("Unsupported database version", "未対応の DB バージョンです")
+        );
         return Ok((Db(conn), lock));
     }
     let lock = fs::File::options()
@@ -220,7 +281,10 @@ fn database(cli: &Cli) -> Result<(Db, Option<fs::File>)> {
         .create(true)
         .truncate(false)
         .open(lock)?;
-    lock.try_lock().context("別の処理が DB を使用中です")?;
+    lock.try_lock().context(tr(
+        "Another process is using the database",
+        "別の処理が DB を使用中です",
+    ))?;
     Ok((db::open(Some(&p))?, Some(lock)))
 }
 
@@ -228,7 +292,7 @@ fn main() -> std::process::ExitCode {
     match run() {
         Ok(()) => std::process::ExitCode::SUCCESS,
         Err(e) => {
-            eprintln!("エラー: {e:#}");
+            eprintln!("{}", trf!("Error: {e:#}", "エラー: {e:#}"));
             std::process::ExitCode::from(if CANCEL.load(Ordering::Relaxed) {
                 130
             } else {
@@ -239,19 +303,25 @@ fn main() -> std::process::ExitCode {
 }
 fn run() -> Result<()> {
     let mut args: Vec<_> = std::env::args_os().collect();
+    language::set_from_args(&args);
     let mut tokens = args.iter().enumerate().skip(1);
     while let Some((index, arg)) = tokens.next() {
         match arg.to_string_lossy().as_ref() {
-            "--db" | "--threads" => {
+            "--db" | "--threads" | "--lang" => {
                 tokens.next();
             }
             "--no-db" | "--stats" => {}
-            s if s.starts_with("--db=") || s.starts_with("--threads=") => {}
+            s if s.starts_with("--db=")
+                || s.starts_with("--threads=")
+                || s.starts_with("--lang=") => {}
             "-h" | "--help" | "-V" | "--version" => break,
             s if s == "help" || Command::has_subcommand(s) => {
                 ensure!(
                     index == 1 || (s != "apply" && !std::path::Path::new(s).try_exists()?),
-                    "共通オプションの後に {s} は指定できません。オプションと値をすべて残し、コマンドなら {s} を先頭に移してください。パスなら find {s} の後にオプションを置いてください。"
+                    trf!(
+                        "Cannot use {s} after global options. Keep all options and values. For a command, move {s} to the front. For a path, put the options after find {s}.",
+                        "共通オプションの後に {s} は指定できません。オプションと値をすべて残し、コマンドなら {s} を先頭に移してください。パスなら find {s} の後にオプションを置いてください。"
+                    )
                 );
                 break;
             }
@@ -285,7 +355,7 @@ fn run() -> Result<()> {
         .num_threads(threads)
         .build_global()?;
     if io::stderr().is_terminal() {
-        eprintln!("索引を準備しています…");
+        eprintln!("{}", tr("Preparing the index…", "索引を準備しています…"));
     }
     let (db, _lock) = database(&cli)?;
     history::init(&db)?;
@@ -297,7 +367,10 @@ fn run() -> Result<()> {
     {
         ensure!(
             !f.interactive && (!f.auto || f.dry_run),
-            "--format csv は対話操作や自動変更には使えません。予行には --dry-run を指定してください"
+            tr(
+                "CSV output is unavailable for interactive operations and automatic changes. Use --dry-run to preview a plan.",
+                "--format csv は対話操作や自動変更には使えません。予行には --dry-run を指定してください"
+            )
         );
     }
     let (input, verify) = match &cli.cmd {
@@ -384,7 +457,14 @@ fn run() -> Result<()> {
                 !cli.no_db,
             )?;
         }
-        Command::Scan(_) => println!("{} 件を走査しました", scanned.items.len()),
+        Command::Scan(_) => println!(
+            "{}",
+            trf!(
+                "Archives scanned: {}",
+                "{} 件を走査しました",
+                scanned.items.len()
+            )
+        ),
         Command::Verify { deep, .. } => history::verify(&db, &roots, &scanned, false, deep)?,
         Command::Baseline { .. } => history::verify(&db, &roots, &scanned, true, false)?,
         _ => unreachable!(),
@@ -411,28 +491,37 @@ fn prepare_find(roots: &[PathBuf], f: &Find) -> Result<Vec<usize>> {
     ensure!(
         (0.0..=1.0).contains(&f.filters.min_overlap)
             && (0.0..=1.0).contains(&f.filters.min_jaccard),
-        "割合は 0 から 1 までです"
+        tr("Ratios must be between 0 and 1", "割合は 0 から 1 までです")
     );
     ensure!(
         !change || (!f.modify_from.is_empty() && f.action.is_some()),
-        "操作には --modify-from と --action を指定してください"
+        tr(
+            "Specify --modify-from and --action to plan or make changes",
+            "操作には --modify-from と --action を指定してください"
+        )
     );
     ensure!(
         !f.interactive || (io::stdin().is_terminal() && io::stderr().is_terminal()),
-        "対話には端末が必要です"
+        tr(
+            "Interactive mode requires a terminal",
+            "対話には端末が必要です"
+        )
     );
     let action = f.action.unwrap_or(Action::Delete);
     ensure!(
         !change || action != Action::Quarantine || f.quarantine_dir.is_some(),
-        "隔離には --quarantine-dir が必要です"
+        tr(
+            "Quarantine requires --quarantine-dir",
+            "隔離には --quarantine-dir が必要です"
+        )
     );
     scan::roots(&f.modify_from)?
         .iter()
         .map(|p| {
-            roots
-                .iter()
-                .position(|r| r == p)
-                .context("--modify-from には入力ルートを指定してください")
+            roots.iter().position(|r| r == p).context(tr(
+                "Specify an input root with --modify-from",
+                "--modify-from には入力ルートを指定してください",
+            ))
         })
         .collect()
 }
@@ -454,7 +543,7 @@ fn deepen_find(
     filters.min_overlap = 0.;
     filters.min_jaccard = 0.;
     if plan_only {
-        eprintln!("{CSV_DELETE_SCOPE}");
+        eprintln!("{}", csv_delete_scope());
         filters.ignore_multiplicity = false;
         filters.union_coverage = false;
         filters.include_hardlinks = false;
@@ -617,7 +706,11 @@ fn find(
                 output,
                 "{}\t{}\t{}\t{}\t{}\t{}",
                 serde_json::to_value(row.kind)?.as_str().unwrap(),
-                if candidate { "候補" } else { "確認済" },
+                if candidate {
+                    tr("Candidate", "候補")
+                } else {
+                    tr("Verified", "確認済")
+                },
                 row.left,
                 row.right,
                 serde_json::to_string(&row.others)?,

@@ -1,3 +1,4 @@
+use crate::language::{tr, trf};
 use crate::{
     db::{Db, decode, encode},
     model::*,
@@ -19,7 +20,10 @@ pub fn finish(
     if matches!(state, "done" | "recovered") {
         if let Some(link) = link {
             let s = os::stamp(target)?;
-            ensure!(s.id == link, "リンク先が変わりました");
+            ensure!(
+                s.id == link,
+                tr("The link target changed", "リンク先が変わりました")
+            );
             tx.execute(
                 "INSERT OR IGNORE INTO files(id,size,mtime,changed) VALUES(?,?,?,?)",
                 params![s.id, i64::try_from(s.size)?, s.modified, s.changed],
@@ -80,20 +84,32 @@ pub fn init(db: &Db) -> Result<()> {
                     std::fs::remove_file(p)?;
                 } else {
                     eprintln!(
-                        "保存先を確認できないため一時リンクを残しました: {}",
-                        p.display()
+                        "{}",
+                        trf!(
+                            "Kept the temporary link because the archive to keep could not be verified: {}",
+                            "保存先を確認できないため一時リンクを残しました: {}",
+                            p.display()
+                        )
                     );
                 }
             }
         }
-        let state = if success {
-            "recovered"
+        let (state, ja) = if success {
+            ("recovered", "復旧済み")
         } else if current.as_ref() == Some(&original) {
-            "unchanged"
+            ("unchanged", "変更なし")
         } else {
-            "unknown"
+            ("unknown", "不明")
         };
-        eprintln!("中断した操作を確認しました: {} {state}", target.display());
+        eprintln!(
+            "{}",
+            trf!(
+                "Checked an interrupted operation: {} {}",
+                "中断した操作を確認しました: {} {}",
+                target.display(),
+                tr(state, ja)
+            )
+        );
         finish(
             db,
             id,
@@ -121,7 +137,7 @@ pub fn verify(db: &Db, roots: &[PathBuf], scan: &Scan, accept: bool, deep: bool)
             old.insert(path, h);
         }
     }
-    let record = |path: &PathBuf, state: &str, error: Option<&str>| -> Result<()> {
+    let record = |path: &PathBuf, (state, ja), error: Option<&str>| -> Result<()> {
         tx.execute(
             "INSERT INTO verifications(path,state) VALUES(?,?)",
             params![encode(path), state],
@@ -132,7 +148,7 @@ pub fn verify(db: &Db, roots: &[PathBuf], scan: &Scan, accept: bool, deep: bool)
                 params![tx.last_insert_rowid(), msg],
             )?;
         }
-        println!("{state}\t{}", path.display());
+        println!("{}\t{}", tr(state, ja), path.display());
         Ok(())
     };
     for a in &scan.items {
@@ -146,24 +162,24 @@ pub fn verify(db: &Db, roots: &[PathBuf], scan: &Scan, accept: bool, deep: bool)
             || !a.stamp.reliable()
             || matches!(*a.content, Content::Unreadable(_))
         {
-            "UNVERIFIED"
+            ("UNVERIFIED", "検証不能")
         } else if error.is_some() {
-            "CORRUPTED"
+            ("CORRUPTED", "破損")
         } else if accept {
             crate::scan::recheck(a)?;
             tx.execute(
                 "INSERT OR REPLACE INTO baselines VALUES(?,?)",
                 params![encode(&a.path), a.hash],
             )?;
-            "ACCEPTED"
+            ("ACCEPTED", "登録済み")
         } else if prev.is_none() {
-            "NEW"
+            ("NEW", "未登録")
         } else if a.hash != prev {
-            "MODIFIED"
+            ("MODIFIED", "変更あり")
         } else if deep && matches!(*a.content, Content::Encrypted) {
-            "UNVERIFIED"
+            ("UNVERIFIED", "検証不能")
         } else {
-            "UNCHANGED"
+            ("UNCHANGED", "変更なし")
         };
         record(&a.path, state, error)?;
     }
@@ -171,9 +187,9 @@ pub fn verify(db: &Db, roots: &[PathBuf], scan: &Scan, accept: bool, deep: bool)
         let state = if !scan.unreadable.iter().any(|dir| p.starts_with(dir))
             && matches!(p.try_exists(), Ok(false))
         {
-            "MISSING"
+            ("MISSING", "消失")
         } else {
-            "UNVERIFIED"
+            ("UNVERIFIED", "検証不能")
         };
         record(p, state, None)?;
     }

@@ -1,3 +1,4 @@
+use crate::language::{tr, trf};
 use crate::{
     archive, check,
     db::{Db, decode, encode},
@@ -29,7 +30,13 @@ impl Snapshot {
             Some(h) => h.clone(),
             None => {
                 let hash = archive::hash(&a.path)?;
-                ensure!(os::stamp(&a.path)? == stamp, "走査後に変更されました");
+                ensure!(
+                    os::stamp(&a.path)? == stamp,
+                    tr(
+                        "The archive changed after scanning",
+                        "走査後に変更されました"
+                    )
+                );
                 hashes.insert(&a.stamp, hash.clone());
                 hash
             }
@@ -65,7 +72,7 @@ impl Snapshot {
         let p = decode(&self.path);
         ensure!(
             canonical(&p)? == p && p.is_file() && encode(&p) == self.path,
-            "パスが一致しません"
+            tr("The path does not match", "パスが一致しません")
         );
         Ok(p)
     }
@@ -73,8 +80,11 @@ impl Snapshot {
         let p = self.checked_path()?;
         ensure!(
             &os::stamp(&p)? == updates.get(&self.stamp.id).unwrap_or(&self.stamp),
-            "実体または更新情報が変わりました: {}",
-            p.display()
+            trf!(
+                "The file or its timestamps changed: {}",
+                "実体または更新情報が変わりました: {}",
+                p.display()
+            )
         );
         Ok(p)
     }
@@ -84,13 +94,19 @@ impl Snapshot {
         if current != self.stamp {
             ensure!(
                 os::inode_drift(&p, &self.stamp, &current),
-                "実体または更新情報が変わりました: {}",
-                p.display()
+                trf!(
+                    "The file or its timestamps changed: {}",
+                    "実体または更新情報が変わりました: {}",
+                    p.display()
+                )
             );
             ensure!(
                 archive::hash(&p)? == self.hash && os::stamp(&p)? == current,
-                "書庫が変更されました: {}",
-                p.display()
+                trf!(
+                    "The archive changed: {}",
+                    "書庫が変更されました: {}",
+                    p.display()
+                )
             );
             self.stamp = current;
         }
@@ -100,8 +116,11 @@ impl Snapshot {
         let p = self.validate(updates)?;
         ensure!(
             archive::hash(&p)? == self.hash,
-            "書庫が変更されました: {}",
-            p.display()
+            trf!(
+                "The archive changed: {}",
+                "書庫が変更されました: {}",
+                p.display()
+            )
         );
         self.validate(updates)?;
         Ok(p)
@@ -112,7 +131,7 @@ impl Snapshot {
         ensure!(
             matches!(&content, Content::Encrypted)
                 || matches!(&content,Content::Files(x) if !x.is_empty()),
-            "空または無効な書庫です"
+            tr("The archive is empty or invalid", "空または無効な書庫です")
         );
         self.validate(updates)?;
         Ok(content)
@@ -140,23 +159,18 @@ pub struct Plan {
 }
 const COLUMNS: [&str; 5] = ["操作", "分類", "対象", "残す書庫", "対象サイズ(B)"];
 
-impl Action {
-    fn label(self) -> &'static str {
-        match self {
-            Action::Delete => "削除",
-            Action::Hardlink => "リンク",
-            Action::Quarantine => "隔離",
-        }
-    }
-}
-
 impl Operation {
     fn csv_row(&self, action: Action) -> Result<[String; 5]> {
         let kind = serde_json::to_value(self.kind)?;
-        let keeper = self.keepers.first().context("保存先がありません")?;
+        let keeper = self
+            .keepers
+            .first()
+            .context(tr("No archive to keep", "保存先がありません"))?;
         Ok([
-            action.label().to_owned(),
-            kind.as_str().context("分類が不正です")?.to_owned(),
+            action.csv_label().to_owned(),
+            kind.as_str()
+                .context(tr("Invalid match type", "分類が不正です"))?
+                .to_owned(),
             crate::list_path(&decode(&self.target.path)),
             crate::list_path(&decode(&keeper.path)),
             self.target.stamp.size.to_string(),
@@ -211,14 +225,27 @@ impl Plan {
             .iter()
             .any(|op| matches!(op.kind, Kind::Partial | Kind::UnionSubset))
         {
-            eprintln!("対話での確認が必要な操作を含むため、計画を保存しません。");
+            eprintln!(
+                "{}",
+                tr(
+                    "The plan requires interactive confirmation and will not be saved.",
+                    "対話での確認が必要な操作を含むため、計画を保存しません。"
+                )
+            );
             return Ok(());
         }
         db.0.execute(
             "INSERT INTO saved_plan(slot,payload) VALUES(1,?)",
             [serde_json::to_vec(self)?],
         )?;
-        eprintln!("DB に計画を保存しました（{} 件）。", self.operations.len());
+        eprintln!(
+            "{}",
+            trf!(
+                "Saved the plan to the database with {} operations.",
+                "DB に計画を保存しました（{} 件）。",
+                self.operations.len()
+            )
+        );
         Ok(())
     }
 
@@ -235,12 +262,18 @@ impl Plan {
     fn select_csv(&mut self, path: &Path) -> Result<Self> {
         ensure!(
             self.action == Action::Delete,
-            "CSV で選択できるのは削除計画だけです"
+            tr(
+                "CSV selection is only available for deletion plans",
+                "CSV で選択できるのは削除計画だけです"
+            )
         );
         let mut reader = csv::Reader::from_path(path)?;
         ensure!(
             reader.headers()?.iter().eq(COLUMNS),
-            "削除予行の CSV 見出しが必要です"
+            tr(
+                "The CSV must have the header from the deletion dry run",
+                "削除予行の CSV 見出しが必要です"
+            )
         );
         let mut rows = HashMap::new();
         for (index, record) in reader.records().enumerate() {
@@ -248,10 +281,19 @@ impl Plan {
             let record = record?;
             ensure!(
                 rows.insert(record[2].to_owned(), (index, record)).is_none(),
-                "CSV に同じ対象が複数あります"
+                tr(
+                    "The CSV lists the same target more than once",
+                    "CSV に同じ対象が複数あります"
+                )
             );
         }
-        ensure!(!rows.is_empty(), "CSV に削除対象がありません");
+        ensure!(
+            !rows.is_empty(),
+            tr(
+                "The CSV contains no targets to delete",
+                "CSV に削除対象がありません"
+            )
+        );
         let mut selected = Vec::with_capacity(rows.len());
         let mut remaining = Vec::new();
         for op in std::mem::take(&mut self.operations) {
@@ -259,15 +301,24 @@ impl Plan {
             if let Some((index, record)) = rows.remove(&row[2]) {
                 ensure!(
                     record.iter().eq(row.iter().map(String::as_str)),
-                    "CSV の内容が計画と一致しません: {}",
-                    row[2]
+                    trf!(
+                        "The CSV does not match the saved plan: {}",
+                        "CSV の内容が計画と一致しません: {}",
+                        row[2]
+                    )
                 );
                 selected.push((index, op));
             } else {
                 remaining.push(op);
             }
         }
-        ensure!(rows.is_empty(), "CSV に保存済みの計画にない対象があります");
+        ensure!(
+            rows.is_empty(),
+            tr(
+                "The CSV contains a target missing from the saved plan",
+                "CSV に保存済みの計画にない対象があります"
+            )
+        );
         selected.sort_unstable_by_key(|(index, _)| *index);
         self.operations = remaining;
         Ok(Self {
@@ -304,14 +355,17 @@ impl Plan {
                 expected.links = expected
                     .links
                     .checked_sub(count)
-                    .context("リンク数が不正です")?;
+                    .context(tr("Invalid link count", "リンク数が不正です"))?;
                 expected.changed = current.changed;
                 ensure!(
                     current == expected
                         && archive::hash(&path)? == file.hash
                         && os::stamp(&path)? == current,
-                    "残りのハードリンクが変更されました: {}",
-                    path.display()
+                    trf!(
+                        "A remaining hard link changed: {}",
+                        "残りのハードリンクが変更されました: {}",
+                        path.display()
+                    )
                 );
                 file.stamp = current;
             }
@@ -322,16 +376,25 @@ impl Plan {
     pub fn load(db: &Db) -> Result<Self> {
         ensure!(
             db.0.table_exists(None, "saved_plan")?,
-            "保存済みの計画がありません。同じ DB で find --dry-run を実行してください"
+            tr(
+                "No saved plan exists. Run find --dry-run with the same database.",
+                "保存済みの計画がありません。同じ DB で find --dry-run を実行してください"
+            )
         );
         let bytes: Vec<u8> =
             db.0.query_row("SELECT payload FROM saved_plan WHERE slot=1", [], |row| {
                 row.get(0)
             })
             .optional()?
-            .context("保存済みの計画がありません。同じ DB で find --dry-run を実行してください")?;
+            .context(tr(
+                "No saved plan exists. Run find --dry-run with the same database.",
+                "保存済みの計画がありません。同じ DB で find --dry-run を実行してください",
+            ))?;
         let plan: Self = serde_json::from_slice(&bytes)?;
-        ensure!(plan.version == 1, "不明な計画バージョンです");
+        ensure!(
+            plan.version == 1,
+            tr("Unknown plan version", "不明な計画バージョンです")
+        );
         Ok(plan)
     }
 
@@ -341,7 +404,10 @@ impl Plan {
         if !dry {
             ensure!(
                 selected.is_some() || !plan.operations.is_empty(),
-                "保存した計画の対象が 0 件です。show で計画を確認してください。"
+                tr(
+                    "The saved plan contains no targets. Run show to inspect it.",
+                    "保存した計画の対象が 0 件です。show で計画を確認してください。"
+                )
             );
             Self::clear(db)?;
         }
@@ -364,14 +430,15 @@ impl Plan {
         for op in &self.operations {
             let s = &op.target.stamp;
             let n = remaining.entry(&s.id).or_insert(s.links);
-            ensure!(*n > 0, "リンク数が不正です");
+            ensure!(*n > 0, tr("Invalid link count", "リンク数が不正です"));
             *n -= 1;
             if *n == 0 && self.action != Action::Quarantine {
                 logical += u128::from(s.size);
                 physical += u128::from(s.allocated)
             }
         }
-        Ok(format!(
+        Ok(trf!(
+            "Planned operations: {}. Estimated savings: {logical} B logical / {physical} B physical",
             "計画 {} 件、削減見込み 論理 {logical} B / 物理 {physical} B",
             self.operations.len()
         ))
@@ -384,28 +451,64 @@ impl Plan {
                     row.get::<_, String>(0)
                 })?
             }
-            None => "不明（旧版の計画）".to_owned(),
+            None => tr("Unknown (older plan)", "不明（旧版の計画）").to_owned(),
         };
-        writeln!(out, "作成日時: {created}")?;
-        writeln!(out, "操作: {}", self.action.label())?;
+        writeln!(out, "{}", trf!("Created: {created}", "作成日時: {created}"))?;
+        writeln!(
+            out,
+            "{}",
+            trf!("Action: {}", "操作: {}", self.action.label())
+        )?;
         for (i, root) in self.roots.iter().enumerate() {
             let mode = if self.allowed.contains(&i) {
-                "変更対象"
+                tr("Modifiable", "変更対象")
             } else {
-                "保護"
+                tr("Protected", "保護")
             };
-            writeln!(out, "入力（{mode}）: {}", crate::list_path(&decode(root)))?;
+            writeln!(
+                out,
+                "{}",
+                trf!(
+                    "Input ({mode}): {}",
+                    "入力（{mode}）: {}",
+                    crate::list_path(&decode(root))
+                )
+            )?;
         }
         if self.action == Action::Quarantine
             && let Some(dir) = &self.quarantine
         {
-            writeln!(out, "隔離先: {}", crate::list_path(&decode(dir)))?;
+            writeln!(
+                out,
+                "{}",
+                trf!(
+                    "Quarantine directory: {}",
+                    "隔離先: {}",
+                    crate::list_path(&decode(dir))
+                )
+            )?;
         }
-        writeln!(out, "{}（保存時の情報・再検証なし）", self.summary()?)?;
+        writeln!(
+            out,
+            "{}",
+            trf!(
+                "{} (saved data, before rechecking)",
+                "{}（保存時の情報・再検証なし）",
+                self.summary()?
+            )
+        )?;
         for op in &self.operations {
             check()?;
-            let [action, kind, target, keeper, size] = op.csv_row(self.action)?;
-            writeln!(out, "{action} {target}  保存 {keeper}  {kind}  {size} B")?;
+            let [_, kind, target, keeper, size] = op.csv_row(self.action)?;
+            let action = self.action.label();
+            writeln!(
+                out,
+                "{}",
+                trf!(
+                    "{action} {target}  Keep {keeper}  {kind}  {size} B",
+                    "{action} {target}  保存 {keeper}  {kind}  {size} B"
+                )
+            )?;
         }
         out.flush()?;
         Ok(())
@@ -415,21 +518,20 @@ impl Plan {
         let roots: Vec<_> = self.roots.iter().map(|p| decode(p)).collect();
         ensure!(
             crate::scan::roots(&roots)? == roots,
-            "入力ルートが変更されました"
+            tr("The input roots changed", "入力ルートが変更されました")
         );
         let quarantine = if self.action == Action::Quarantine && !self.operations.is_empty() {
-            let dir = decode(
-                self.quarantine
-                    .as_ref()
-                    .context("隔離先を指定してください")?,
-            );
+            let dir = decode(self.quarantine.as_ref().context(tr(
+                "Specify a quarantine directory",
+                "隔離先を指定してください",
+            ))?);
             ensure!(
                 canonical(&dir)? == dir
                     && dir.is_dir()
                     && member(&dir, &roots)
                         .iter()
                         .all(|i| self.allowed.contains(i)),
-                "隔離先が不正です"
+                tr("Invalid quarantine directory", "隔離先が不正です")
             );
             let volume = os::volume_prefix(&dir)?;
             Some((dir, volume))
@@ -444,12 +546,18 @@ impl Plan {
             if let Some((_, volume)) = &quarantine {
                 ensure!(
                     op.target.stamp.id.starts_with(volume),
-                    "{} と隔離先のボリュームが異なります。同じボリュームの隔離先を指定してください。",
-                    p.display()
+                    trf!(
+                        "{} is on a different volume from the quarantine directory. Specify a directory on the same volume.",
+                        "{} と隔離先のボリュームが異なります。同じボリュームの隔離先を指定してください。",
+                        p.display()
+                    )
                 );
                 ensure!(
                     destinations.insert(p.file_name().unwrap().to_owned()),
-                    "隔離先でファイル名が重複します"
+                    tr(
+                        "Multiple targets have the same file name in the quarantine directory",
+                        "隔離先でファイル名が重複します"
+                    )
                 );
             }
             let m = member(&p, &roots);
@@ -457,24 +565,33 @@ impl Plan {
                 !m.is_empty()
                     && m.iter().all(|i| self.allowed.contains(i))
                     && targets.insert(p.clone()),
-                "変更対象外または重複したパスです"
+                tr(
+                    "The target is outside the allowed roots or occurs more than once",
+                    "変更対象外または重複したパスです"
+                )
             );
             ensure!(
                 matches!(op.kind, Kind::Identical | Kind::Equivalent | Kind::Subset)
                     || (interactive
                         && self.action == Action::Delete
                         && matches!(op.kind, Kind::Partial | Kind::UnionSubset)),
-                "自動実行できない分類です"
+                tr(
+                    "This match type requires manual confirmation",
+                    "自動実行できない分類です"
+                )
             );
             ensure!(
                 !op.keepers.is_empty() && (op.kind == Kind::UnionSubset || op.keepers.len() == 1),
-                "保存先が不正です"
+                tr("Invalid archive to keep", "保存先が不正です")
             );
             if self.action == Action::Hardlink {
                 ensure!(
                     op.kind == Kind::Identical
                         || (self.allow_equivalent && op.kind == Kind::Equivalent),
-                    "リンク化できない分類です"
+                    tr(
+                        "This match type does not support hard links",
+                        "リンク化できない分類です"
+                    )
                 );
             }
         }
@@ -485,14 +602,26 @@ impl Plan {
                     !targets.contains(&p)
                         && !member(&p, &roots).is_empty()
                         && k.stamp.id != op.target.stamp.id,
-                    "保存先が無効です"
+                    tr("The archive to keep is invalid", "保存先が無効です")
                 );
             }
         }
         if self.action == Action::Hardlink {
-            eprintln!("リンク後は内容と属性を共有し、一方の編集が他方にも反映されます。");
+            eprintln!(
+                "{}",
+                tr(
+                    "Hard links share content and attributes. Edits through either path affect both.",
+                    "リンク後は内容と属性を共有し、一方の編集が他方にも反映されます。"
+                )
+            );
             if self.allow_equivalent {
-                eprintln!("内部名・構造・圧縮・属性は保存側に置き換わります。")
+                eprintln!(
+                    "{}",
+                    tr(
+                        "The hard link uses the entry names, structure, compression, and attributes of the archive you keep.",
+                        "内部名・構造・圧縮・属性は保存側に置き換わります。"
+                    )
+                )
             }
         }
         let mut keepers = HashMap::new();
@@ -512,17 +641,27 @@ impl Plan {
             let p = op.target.validate(&updates)?;
             let k = op.keepers[0].validate(&updates)?;
             eprintln!(
-                "{} {}  保存 {}",
-                self.action.label(),
-                p.display(),
-                k.display()
+                "{}",
+                trf!(
+                    "{} {}  Keep {}",
+                    "{} {}  保存 {}",
+                    self.action.label(),
+                    p.display(),
+                    k.display()
+                )
             );
             let dst = if let Some((dir, _)) = &quarantine {
-                ensure!(canonical(dir)? == *dir && dir.is_dir(), "隔離先が不正です");
+                ensure!(
+                    canonical(dir)? == *dir && dir.is_dir(),
+                    tr("Invalid quarantine directory", "隔離先が不正です")
+                );
                 let dest = dir.join(p.file_name().unwrap());
                 ensure!(
                     fs::symlink_metadata(&dest).is_err() && !dest.try_exists()?,
-                    "隔離先に同名ファイルがあります"
+                    tr(
+                        "A file with the same name already exists in the quarantine directory",
+                        "隔離先に同名ファイルがあります"
+                    )
                 );
                 Some(dest)
             } else {
@@ -590,7 +729,10 @@ impl Plan {
                     fs::hard_link(&p, to)?;
                     ensure!(
                         os::stamp(to)?.id == old.id && os::stamp(&p)?.id == old.id,
-                        "隔離先の実体が一致しません"
+                        tr(
+                            "The quarantined file does not match the original",
+                            "隔離先の実体が一致しません"
+                        )
                     );
                     fs::remove_file(&p)?;
                 }
@@ -605,12 +747,21 @@ impl Plan {
                                 && now.modified == before.modified
                                 && now.links == before.links + 1
                                 && os::stamp(t)? == now,
-                            "一時リンクが一致しません"
+                            tr(
+                                "The temporary link does not match the archive to keep",
+                                "一時リンクが一致しません"
+                            )
                         );
                         op.target.validate(&updates)?;
                         os::compatible(&p, &k)?;
                         fs::rename(t, &p)?;
-                        ensure!(os::stamp(&p)?.id == before.id, "置換後の実体が違います");
+                        ensure!(
+                            os::stamp(&p)?.id == before.id,
+                            tr(
+                                "The replacement does not match the expected file",
+                                "置換後の実体が違います"
+                            )
+                        );
                         updates.insert(before.id, os::stamp(&k)?);
                         Ok(())
                     })();
@@ -668,7 +819,13 @@ fn verify(
 ) -> Result<bool> {
     if op.kind == Kind::Identical {
         let keeper = &op.keepers[0];
-        ensure!(keeper.hash == op.target.hash, "バイナリが一致しません");
+        ensure!(
+            keeper.hash == op.target.hash,
+            tr(
+                "The files do not match byte for byte",
+                "バイナリが一致しません"
+            )
+        );
         op.target.check_hash(updates)?;
         keeper.check_hash(updates)?;
         return Ok(true);
@@ -678,21 +835,39 @@ fn verify(
     let mut seen = HashSet::new();
     let mut pool = HashMap::new();
     for k in &op.keepers {
-        ensure!(seen.insert(&k.stamp.id), "同じ実体を複数回指定できません");
-        let cache = keepers
-            .get_mut(k.hash.as_str())
-            .context("保存先の検証情報がありません")?;
+        ensure!(
+            seen.insert(&k.stamp.id),
+            tr(
+                "The same file appears more than once",
+                "同じ実体を複数回指定できません"
+            )
+        );
+        let cache = keepers.get_mut(k.hash.as_str()).context(tr(
+            "No verification data for the archive to keep",
+            "保存先の検証情報がありません",
+        ))?;
         cache.remaining -= 1;
         let entries = if let Some(entries) = cache.entries.take() {
             k.check_hash(updates)?;
             entries
         } else {
             let Content::Files(entries) = k.read(updates)? else {
-                bail!("暗号化書庫を内容比較できません")
+                bail!(tr(
+                    "Cannot compare the contents of encrypted archives",
+                    "暗号化書庫を内容比較できません"
+                ))
             };
             entries
                 .into_iter()
-                .map(|e| Ok((e.strong.context("検証できないエントリです")?, e.size)))
+                .map(|e| {
+                    Ok((
+                        e.strong.context(tr(
+                            "Cannot verify this archive entry",
+                            "検証できないエントリです",
+                        ))?,
+                        e.size,
+                    ))
+                })
                 .collect::<Result<Vec<_>>>()?
         };
         if cache.remaining > 0 {
@@ -703,13 +878,18 @@ fn verify(
         }
     }
     let Content::Files(entries) = source else {
-        bail!("内容を検証できません")
+        bail!(tr("Cannot verify the contents", "内容を検証できません"))
     };
     let mut missing = vec![];
     let mut common = 0;
     for e in entries {
         let count = pool
-            .entry((e.strong.clone().context("強ハッシュがありません")?, e.size))
+            .entry((
+                e.strong
+                    .clone()
+                    .context(tr("Missing strong hash", "強ハッシュがありません"))?,
+                e.size,
+            ))
             .or_default();
         if *count > 0 {
             *count -= 1;
@@ -722,12 +902,19 @@ fn verify(
     if op.kind == Kind::Partial {
         ensure!(
             common > 0 && extra && !missing.is_empty(),
-            "部分重複の内容が変わりました"
+            tr(
+                "The partially overlapping contents changed",
+                "部分重複の内容が変わりました"
+            )
         );
         eprintln!(
-            "失う固有ファイル {} 件、{} B",
-            missing.len(),
-            missing.iter().map(|e| e.size).sum::<u64>()
+            "{}",
+            trf!(
+                "Unique files to be lost: {} ({} B)",
+                "失う固有ファイル {} 件、{} B",
+                missing.len(),
+                missing.iter().map(|e| e.size).sum::<u64>()
+            )
         );
         for e in missing {
             eprintln!("{:?} {} B", e.name, e.size);
@@ -736,8 +923,12 @@ fn verify(
             return Ok(false);
         }
         eprint!(
-            "{} を削除するには DELETE と入力してください: ",
-            decode(&op.target.path).display()
+            "{}",
+            trf!(
+                "Type DELETE to delete {}: ",
+                "{} を削除するには DELETE と入力してください: ",
+                decode(&op.target.path).display()
+            )
         );
         io::stderr().flush()?;
         let mut line = String::new();
@@ -746,7 +937,10 @@ fn verify(
     }
     ensure!(
         missing.is_empty() && (op.kind != Kind::Equivalent || !extra),
-        "保存先の内容が一致しません"
+        tr(
+            "The contents of the archive to keep do not match",
+            "保存先の内容が一致しません"
+        )
     );
     Ok(true)
 }

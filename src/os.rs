@@ -1,3 +1,4 @@
+use crate::language::{tr, trf};
 use crate::model::*;
 use anyhow::{Context, Result, bail};
 use std::path::Path;
@@ -15,10 +16,19 @@ use std::os::unix::{ffi::OsStrExt, fs::MetadataExt};
 
 #[cfg(target_os = "linux")]
 fn checked_meta(path: &Path) -> Result<std::fs::Metadata> {
-    let meta = std::fs::symlink_metadata(path)
-        .with_context(|| format!("属性を取得できません: {}", path.display()))?;
+    let meta = std::fs::symlink_metadata(path).with_context(|| {
+        trf!(
+            "Cannot read attributes for {}",
+            "属性を取得できません: {}",
+            path.display()
+        )
+    })?;
     if is_link(&meta) {
-        bail!("シンボリックリンクは指定できません: {}", path.display());
+        bail!(trf!(
+            "Symbolic links are unsupported: {}",
+            "シンボリックリンクは指定できません: {}",
+            path.display()
+        ));
     }
     Ok(meta)
 }
@@ -32,7 +42,8 @@ pub fn volume_prefix(dir: &Path) -> Result<String> {
 fn xattrs(path: &Path) -> Result<std::collections::BTreeMap<std::ffi::OsString, Vec<u8>>> {
     xattr::list(path)?
         .map(|name| {
-            let value = xattr::get(path, &name)?.context("属性が変更されました")?;
+            let value = xattr::get(path, &name)?
+                .context(tr("File attributes changed", "属性が変更されました"))?;
             Ok((name, value))
         })
         .collect()
@@ -45,12 +56,22 @@ pub fn stamp(path: &Path) -> Result<Stamp> {
         .mtime()
         .checked_mul(1_000_000_000)
         .and_then(|v| v.checked_add(meta.mtime_nsec()))
-        .ok_or_else(|| anyhow::anyhow!("更新時刻を表現できません"))?;
+        .ok_or_else(|| {
+            anyhow::anyhow!(tr(
+                "The modification time is out of range",
+                "更新時刻を表現できません"
+            ))
+        })?;
     let changed = meta
         .ctime()
         .checked_mul(1_000_000_000)
         .and_then(|v| v.checked_add(meta.ctime_nsec()))
-        .ok_or_else(|| anyhow::anyhow!("変更時刻を表現できません"))?;
+        .ok_or_else(|| {
+            anyhow::anyhow!(tr(
+                "The change time is out of range",
+                "変更時刻を表現できません"
+            ))
+        })?;
     Ok(Stamp {
         id: format!("{}:{}", meta.dev(), meta.ino()),
         size: meta.len(),
@@ -66,19 +87,31 @@ pub fn compatible(a: &Path, b: &Path) -> Result<()> {
     let ma = checked_meta(a)?;
     let mb = checked_meta(b)?;
     if !ma.is_file() || !mb.is_file() {
-        bail!("通常ファイルを指定してください");
+        bail!(tr(
+            "Specify a regular file",
+            "通常ファイルを指定してください"
+        ));
     }
     if ma.dev() != mb.dev() {
-        bail!("異なるボリュームにはリンクできません");
+        bail!(tr(
+            "Cannot link across volumes",
+            "異なるボリュームにはリンクできません"
+        ));
     }
     if ma.uid() != mb.uid() || ma.gid() != mb.gid() {
-        bail!("所有者またはグループが異なります");
+        bail!(tr(
+            "The owner or group differs",
+            "所有者またはグループが異なります"
+        ));
     }
     if ma.mode() & 0o7777 != mb.mode() & 0o7777 {
-        bail!("アクセス権が異なります");
+        bail!(tr("File permissions differ", "アクセス権が異なります"));
     }
     if xattrs(a)? != xattrs(b)? {
-        bail!("拡張属性またはアクセス制御リストが異なります");
+        bail!(tr(
+            "Extended attributes or access control lists differ",
+            "拡張属性またはアクセス制御リストが異なります"
+        ));
     }
     Ok(())
 }
@@ -86,7 +119,7 @@ pub fn compatible(a: &Path, b: &Path) -> Result<()> {
 #[cfg(target_os = "linux")]
 fn filesystem_type(path: &Path) -> Result<u32> {
     let cpath = std::ffi::CString::new(path.as_os_str().as_bytes())
-        .map_err(|_| anyhow::anyhow!("パスが不正です"))?;
+        .map_err(|_| anyhow::anyhow!(tr("Invalid path", "パスが不正です")))?;
     let mut st: libc::statfs = unsafe { std::mem::zeroed() };
     if unsafe { libc::statfs(cpath.as_ptr(), &mut st) } != 0 {
         return Err(std::io::Error::last_os_error().into());
@@ -98,14 +131,22 @@ fn filesystem_type(path: &Path) -> Result<u32> {
 pub fn local_db(dir: &Path) -> Result<()> {
     let meta = checked_meta(dir)?;
     if !meta.is_dir() {
-        bail!("ディレクトリではありません: {}", dir.display());
+        bail!(trf!(
+            "Not a directory: {}",
+            "ディレクトリではありません: {}",
+            dir.display()
+        ));
     }
     const LOCAL: &[u32] = &[
         0xef53, 0x9123683e, 0x58465342, 0x01021994, 0x794c7630, 0xf2f52010, 0x2fc12fc1, 0x52654973,
         0x3434, 0x4d44, 0x2011bab0, 0x7366746e, 0x24051905,
     ];
     if !LOCAL.contains(&filesystem_type(dir)?) {
-        bail!("ローカルディスクに DB を置いてください: {}", dir.display());
+        bail!(trf!(
+            "Place the database on a local disk: {}",
+            "ローカルディスクに DB を置いてください: {}",
+            dir.display()
+        ));
     }
     Ok(())
 }
@@ -169,10 +210,19 @@ const REPARSE_POINT: u32 = 0x0400;
 
 #[cfg(windows)]
 fn checked_meta(path: &Path) -> Result<std::fs::Metadata> {
-    let meta = std::fs::symlink_metadata(path)
-        .with_context(|| format!("属性を取得できません: {}", path.display()))?;
+    let meta = std::fs::symlink_metadata(path).with_context(|| {
+        trf!(
+            "Cannot read attributes for {}",
+            "属性を取得できません: {}",
+            path.display()
+        )
+    })?;
     if is_link(&meta) || meta.file_attributes() & REPARSE_POINT != 0 {
-        bail!("リンクは指定できません: {}", path.display());
+        bail!(trf!(
+            "Links are unsupported: {}",
+            "リンクは指定できません: {}",
+            path.display()
+        ));
     }
     Ok(meta)
 }
@@ -180,7 +230,8 @@ fn checked_meta(path: &Path) -> Result<std::fs::Metadata> {
 #[cfg(windows)]
 fn open_checked(path: &Path) -> Result<std::fs::File> {
     checked_meta(path)?;
-    std::fs::File::open(path).with_context(|| format!("開けません: {}", path.display()))
+    std::fs::File::open(path)
+        .with_context(|| trf!("Cannot open {}", "開けません: {}", path.display()))
 }
 
 #[cfg(windows)]
@@ -340,10 +391,16 @@ pub fn compatible(a: &Path, b: &Path) -> Result<()> {
     let ha = fa.as_raw_handle();
     let hb = fb.as_raw_handle();
     if file_id(ha)?.VolumeSerialNumber != file_id(hb)?.VolumeSerialNumber {
-        bail!("異なるボリュームにはリンクできません");
+        bail!(tr(
+            "Cannot link across volumes",
+            "異なるボリュームにはリンクできません"
+        ));
     }
     if security(ha)? != security(hb)? {
-        bail!("所有者またはアクセス制御リストが異なります");
+        bail!(tr(
+            "The owner or access control list differs",
+            "所有者またはアクセス制御リストが異なります"
+        ));
     }
     use windows_sys::Win32::{
         Storage::FileSystem::GetVolumeInformationByHandleW,
@@ -367,7 +424,10 @@ pub fn compatible(a: &Path, b: &Path) -> Result<()> {
         return Err(std::io::Error::last_os_error().into());
     }
     if flags & FILE_NAMED_STREAMS != 0 && (streams(a)?.len() != 1 || streams(b)?.len() != 1) {
-        bail!("追加のデータストリームが存在します");
+        bail!(tr(
+            "The file contains additional data streams",
+            "追加のデータストリームが存在します"
+        ));
     }
     Ok(())
 }
@@ -376,7 +436,11 @@ pub fn compatible(a: &Path, b: &Path) -> Result<()> {
 pub fn local_db(dir: &Path) -> Result<()> {
     let meta = checked_meta(dir)?;
     if !meta.is_dir() {
-        bail!("ディレクトリではありません: {}", dir.display());
+        bail!(trf!(
+            "Not a directory: {}",
+            "ディレクトリではありません: {}",
+            dir.display()
+        ));
     }
     let abs = if dir.is_absolute() {
         dir.to_path_buf()
@@ -385,7 +449,11 @@ pub fn local_db(dir: &Path) -> Result<()> {
     };
     let root = abs.ancestors().last().unwrap_or(dir);
     if root.as_os_str().is_empty() {
-        bail!("ローカルディスクに DB を置いてください: {}", dir.display());
+        bail!(trf!(
+            "Place the database on a local disk: {}",
+            "ローカルディスクに DB を置いてください: {}",
+            dir.display()
+        ));
     }
     let wide: Vec<u16> = root
         .as_os_str()
@@ -394,32 +462,39 @@ pub fn local_db(dir: &Path) -> Result<()> {
         .collect();
     match unsafe { GetDriveTypeW(wide.as_ptr()) } {
         2 | 3 | 6 => Ok(()),
-        _ => bail!("ローカルディスクに DB を置いてください: {}", dir.display()),
+        _ => bail!(trf!(
+            "Place the database on a local disk: {}",
+            "ローカルディスクに DB を置いてください: {}",
+            dir.display()
+        )),
     }
 }
 
 #[cfg(not(any(target_os = "linux", windows)))]
 pub fn volume_prefix(_: &Path) -> Result<String> {
-    bail!("未対応の OS です")
+    bail!(tr("Unsupported operating system", "未対応の OS です"))
 }
 
 #[cfg(not(any(target_os = "linux", windows)))]
 pub fn stamp(path: &Path) -> Result<Stamp> {
     let _ = path;
-    bail!("未対応の OS です")
+    bail!(tr("Unsupported operating system", "未対応の OS です"))
 }
 
 #[cfg(not(any(target_os = "linux", windows)))]
 pub fn compatible(a: &Path, b: &Path) -> Result<()> {
     let _ = (a, b);
-    bail!("未対応の OS です")
+    bail!(tr("Unsupported operating system", "未対応の OS です"))
 }
 
 #[cfg(not(any(target_os = "linux", windows)))]
 pub fn local_db(dir: &Path) -> Result<()> {
     let meta = std::fs::symlink_metadata(dir)?;
     if is_link(&meta) || !meta.is_dir() {
-        bail!("ローカルディレクトリを指定してください");
+        bail!(tr(
+            "Specify a local directory",
+            "ローカルディレクトリを指定してください"
+        ));
     }
     Ok(())
 }

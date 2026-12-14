@@ -50,7 +50,7 @@ fn csv_deletes_only_selected_preview_rows_in_batches() {
     let show_csv = ["show", "--format", "csv"];
     let text = run(&["show"], true);
     let created = text.lines().find(|line| line.contains("UTC")).unwrap();
-    assert!(text.contains("削除") && text.contains("2 件"));
+    assert!(text.contains("Action: Delete") && text.contains("Planned operations: 2"));
     assert!(text.contains("b,copy.zip") && text.contains("c.zip"));
     assert_eq!(run(&show_csv, true), report);
     let lines: Vec<_> = report.lines().collect();
@@ -78,7 +78,7 @@ fn csv_deletes_only_selected_preview_rows_in_batches() {
     assert!(!one.exists() && two.exists() && keeper.exists());
     run(&apply, false);
     let remaining = run(&["show"], true);
-    assert!(remaining.contains(created) && remaining.contains("1 件"));
+    assert!(remaining.contains(created) && remaining.contains("Planned operations: 1"));
     assert_eq!(
         run(&show_csv, true),
         format!("{}\r\n{second}\r\n", lines[0])

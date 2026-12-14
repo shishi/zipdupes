@@ -1,3 +1,4 @@
+use crate::language::tr;
 use clap::ValueEnum;
 use serde::{Deserialize, Serialize};
 use std::{path::PathBuf, sync::Arc};
@@ -98,6 +99,24 @@ pub enum Action {
     Delete,
     Hardlink,
     Quarantine,
+}
+impl Action {
+    pub fn label(self) -> &'static str {
+        let english = match self {
+            Self::Delete => "Delete",
+            Self::Hardlink => "Hard link",
+            Self::Quarantine => "Quarantine",
+        };
+        tr(english, self.csv_label())
+    }
+
+    pub fn csv_label(self) -> &'static str {
+        match self {
+            Self::Delete => "削除",
+            Self::Hardlink => "リンク",
+            Self::Quarantine => "隔離",
+        }
+    }
 }
 #[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
 pub enum Keep {

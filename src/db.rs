@@ -1,3 +1,4 @@
+use crate::language::{tr, trf};
 use crate::model::*;
 use anyhow::{Result, anyhow};
 use rusqlite::{Connection, OptionalExtension, params};
@@ -114,7 +115,10 @@ fn fetch_content(conn: &Connection, id: &str) -> Result<Option<Content>> {
             }
             Ok(Some(Content::Files(entries)))
         }
-        other => Err(anyhow!("未知の解析結果です: {other}")),
+        other => Err(anyhow!(trf!(
+            "Unknown archive analysis result: {other}",
+            "未知の解析結果です: {other}"
+        ))),
     }
 }
 
@@ -127,8 +131,9 @@ fn same_content(a: &Content, b: &Content) -> bool {
                     .zip(ys)
                     .all(|(x, y)| x.name == y.name && x.crc == y.crc && x.size == y.size)
         }
-        (Content::Encrypted, Content::Encrypted) => true,
-        (Content::Invalid(xs), Content::Invalid(ys)) => xs == ys,
+        (Content::Encrypted, Content::Encrypted) | (Content::Invalid(_), Content::Invalid(_)) => {
+            true
+        }
         _ => false,
     }
 }
@@ -141,7 +146,10 @@ fn migrate(conn: &mut Connection) -> Result<()> {
         tx.pragma_update(None, "user_version", 1i64)?;
         tx.commit()?;
     } else {
-        anyhow::ensure!(version == 1, "未対応の DB バージョンです");
+        anyhow::ensure!(
+            version == 1,
+            tr("Unsupported database version", "未対応の DB バージョンです")
+        );
     }
     Ok(())
 }
@@ -409,10 +417,12 @@ impl Db {
             a.roots
                 .iter()
                 .map(|&i| {
-                    roots
-                        .get(i)
-                        .cloned()
-                        .ok_or_else(|| anyhow!("入力ルート番号 {i} が不正です"))
+                    roots.get(i).cloned().ok_or_else(|| {
+                        anyhow!(trf!(
+                            "Invalid input root index {i}",
+                            "入力ルート番号 {i} が不正です"
+                        ))
+                    })
                 })
                 .collect::<Result<Vec<_>>>()?
         };

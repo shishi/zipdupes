@@ -2,6 +2,14 @@
 
 [日本語](cli.md)
 
+## Display language
+
+zipdupes defaults to English regardless of your system language. Use the global option `--lang ja` for Japanese or `--lang en` for English. For example, `zipdupes --lang ja --help` shows command descriptions in Japanese.
+
+With `--lang ja`, `verify` also displays its results in Japanese. Use `--lang en` in scripts that read status codes such as `MODIFIED`.
+
+The display language does not affect CSV, JSON, or JSONL output. CSV headers and values such as `削除` (delete) stay in Japanese.
+
 ## Search and modification
 
 `zipdupes [find] A [B ...]` scans the input directories recursively. To search a directory named after a command, use an explicit command such as `zipdupes find apply`. Global options can precede the command. Put the command first if you run `apply` or if a path has the same name as the command, as in `zipdupes apply --db state.db`. Flags are off by default.
@@ -64,9 +72,9 @@ Press `d` to delete, `h` to create hard links, or `v` to quarantine. Switching a
 
 ## View a saved plan
 
-`zipdupes show [--db PATH] [--format text|csv]` reads only pending operations from the database you used for the dry run. It skips archive verification. If the dry run found no targets, `show` reports `計画 0 件` (zero operations) and `show --format csv` prints only the header. Both commands succeed. If the database holds no plan, `show` returns an error.
+`zipdupes show [--db PATH] [--format text|csv]` reads only pending operations from the database you used for the dry run. It skips archive verification. If the dry run found no targets, `show` reports zero operations and `show --format csv` prints only the header. Both commands succeed. If the database holds no plan, `show` returns an error.
 
-- `text` is the default. It shows the creation time in UTC and the action. It marks each input directory as modifiable or protected and lists the targets and archives to keep. The summary shows the pending count and estimated savings in logical and physical bytes. The creation time stays the same across batches. Older plans without a timestamp show `不明（旧版の計画）` (unknown).
+- `text` is the default. It shows the creation time in UTC and the action. It marks each input directory as modifiable or protected and lists the targets and archives to keep. The summary shows the pending count and estimated savings in logical and physical bytes. The creation time stays the same across batches. Older plans without a timestamp show an unknown creation time.
 - `csv` writes only the [five dry-run columns](#save-a-csv-report). It omits the creation time and totals.
 
 ## Apply a saved plan

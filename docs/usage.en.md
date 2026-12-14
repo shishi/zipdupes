@@ -29,6 +29,10 @@ In Windows PowerShell, try this search.
 zipdupes.exe find A B --format json
 ```
 
+## Choose a display language
+
+zipdupes uses English by default. To see search results in Japanese, run `zipdupes A B --lang ja`. See [Display language](cli.en.md#display-language) for help and output formats.
+
 ## Reading the results
 
 By default, zipdupes finds matches using each entry’s CRC32 and uncompressed size. It ignores file names, entry order and compression ratios, but counts repeated entries. Different files can share both a CRC32 value and a size. **Never delete an archive based on a candidate match alone.**
@@ -131,7 +135,7 @@ To delete **all pending targets** without prompting, run the command below. To d
 
 - zipdupes supports ZIP64, Stored and Deflate. Check warnings for split archives, special entries and unsupported compression methods. Only whole-file matches count for encrypted archives. zipdupes leaves empty archives out of automatic changes.
 - If a file is unreadable, check permissions and scan again. If the database is busy, wait for the other process to finish.
-- On Linux SMB shares, zipdupes rechecks single-link archives when only the inode number changes. Rereading takes extra time. The warning `走査中に変更されました` means a file changed during the scan and zipdupes excluded it from comparison. Check `paths` and `warnings` in `--stats`. Postpone deletion or replacement if the scan found fewer paths than expected.
+- On Linux SMB shares, zipdupes rechecks single-link archives when only the inode number changes. Rereading takes extra time. If a file changes during the scan, zipdupes warns you and excludes it from comparison. Check `paths` and `warnings` in `--stats`. Postpone deletion or replacement if the scan found fewer paths than expected.
 - If replacement fails, check the file system, permissions, ownership and extended attributes. Quarantine requires an existing directory on the same volume.
 - A common cover image in every archive can make the number of results grow quadratically. Check free disk space before saving the output.
 

@@ -1,3 +1,4 @@
+use crate::language::{tr, trf};
 use crate::model::*;
 use anyhow::{Context, Result, bail, ensure};
 use std::fs::File;
@@ -30,7 +31,8 @@ pub fn counters() -> (u64, u64, u64, u64) {
 }
 
 pub fn hash(path: &Path) -> Result<String> {
-    let file = File::open(path).with_context(|| format!("開けません: {}", path.display()))?;
+    let file = File::open(path)
+        .with_context(|| trf!("Cannot open {}", "開けません: {}", path.display()))?;
     HASH_COUNT.fetch_add(1, Ordering::Relaxed);
     let mut reader = CountingReader {
         inner: file,
@@ -42,7 +44,7 @@ pub fn hash(path: &Path) -> Result<String> {
         crate::check()?;
         let read = reader
             .read(&mut buffer)
-            .with_context(|| format!("読み取れません: {}", path.display()))?;
+            .with_context(|| trf!("Cannot read {}", "読み取れません: {}", path.display()))?;
         if read == 0 {
             break;
         }
@@ -61,30 +63,49 @@ pub fn matches_previous(a: &Archive) -> Result<bool> {
 
 pub fn parse(path: &Path, strong: bool) -> Result<Content> {
     let metas = {
-        let file = File::open(path).with_context(|| format!("開けません: {}", path.display()))?;
+        let file = File::open(path)
+            .with_context(|| trf!("Cannot open {}", "開けません: {}", path.display()))?;
         let reader = CountingReader {
             inner: file,
             counter: &ZIP_BYTES,
         };
-        let iterable = ZipIterable::try_new(reader, Config::default())
-            .with_context(|| format!("ZIP の形式が不正です: {}", path.display()))?;
+        let iterable = ZipIterable::try_new(reader, Config::default()).with_context(|| {
+            trf!(
+                "Invalid ZIP format: {}",
+                "ZIP の形式が不正です: {}",
+                path.display()
+            )
+        })?;
         if iterable.len() > MAX_ENTRIES {
-            bail!("ZIP のファイル数が上限を超えています: {}", path.display());
+            bail!(trf!(
+                "Too many entries in ZIP archive: {}",
+                "ZIP のファイル数が上限を超えています: {}",
+                path.display()
+            ));
         }
         let mut iterable = iterable;
         let mut state = CollectState::new(strong);
         let mut metas = Vec::new();
-        let files = iterable
-            .files()
-            .with_context(|| format!("ZIP の形式が不正です: {}", path.display()))?;
+        let files = iterable.files().with_context(|| {
+            trf!(
+                "Invalid ZIP format: {}",
+                "ZIP の形式が不正です: {}",
+                path.display()
+            )
+        })?;
 
         let start = files.reader_mut().stream_position()?;
         let count = files.len();
         let mut encrypted = false;
         for (index, entry) in files.by_ref().enumerate() {
             crate::check()?;
-            let entry =
-                entry.with_context(|| format!("ZIP の形式が不正です: {}", path.display()))?;
+            let entry = entry.with_context(|| {
+                trf!(
+                    "Invalid ZIP format: {}",
+                    "ZIP の形式が不正です: {}",
+                    path.display()
+                )
+            })?;
             match meta_from_entry(&entry, index, &mut state)? {
                 EntryStatus::Encrypted => encrypted = true,
                 EntryStatus::Skip => {}
@@ -102,34 +123,56 @@ pub fn parse(path: &Path, strong: bool) -> Result<Content> {
         return Ok(Content::Files(metas.into_iter().map(Meta::weak).collect()));
     }
 
-    let file = File::open(path).with_context(|| format!("開けません: {}", path.display()))?;
+    let file = File::open(path)
+        .with_context(|| trf!("Cannot open {}", "開けません: {}", path.display()))?;
     let reader = CountingReader {
         inner: file,
         counter: &ZIP_BYTES,
     };
-    let iterable = ZipIterable::try_new(reader, Config::default())
-        .with_context(|| format!("ZIP の形式が不正です: {}", path.display()))?;
-    let body_file = File::open(path).with_context(|| format!("開けません: {}", path.display()))?;
+    let iterable = ZipIterable::try_new(reader, Config::default()).with_context(|| {
+        trf!(
+            "Invalid ZIP format: {}",
+            "ZIP の形式が不正です: {}",
+            path.display()
+        )
+    })?;
+    let body_file = File::open(path)
+        .with_context(|| trf!("Cannot open {}", "開けません: {}", path.display()))?;
     let mut body = CountingReader {
         inner: body_file,
         counter: &ZIP_BYTES,
     };
     let mut iterable = iterable.enforce_header_consistency(true);
-    let files = iterable
-        .files()
-        .with_context(|| format!("ZIP の形式が不正です: {}", path.display()))?;
+    let files = iterable.files().with_context(|| {
+        trf!(
+            "Invalid ZIP format: {}",
+            "ZIP の形式が不正です: {}",
+            path.display()
+        )
+    })?;
     let mut remaining = metas.into_iter().peekable();
     let mut entries = Vec::new();
 
     for (index, entry) in files.enumerate() {
         crate::check()?;
-        let entry = entry.with_context(|| format!("ZIP の形式が不正です: {}", path.display()))?;
+        let entry = entry.with_context(|| {
+            trf!(
+                "Invalid ZIP format: {}",
+                "ZIP の形式が不正です: {}",
+                path.display()
+            )
+        })?;
         if remaining.peek().is_some_and(|meta| meta.index == index) {
             let meta = remaining.next().expect("peeked meta");
             let mut file = entry
                 .with_reader(&mut body, ZipReadOptions::new())
                 .with_context(|| {
-                    format!("ZIP の項目 {} を読み取れません: {}", index, path.display())
+                    trf!(
+                        "Cannot read ZIP entry {} in {}",
+                        "ZIP の項目 {} を読み取れません: {}",
+                        index,
+                        path.display()
+                    )
                 })?;
             let strong_hash = expand_and_hash(&mut file, &meta)?;
             entries.push(Entry {
@@ -141,16 +184,21 @@ pub fn parse(path: &Path, strong: bool) -> Result<Content> {
         }
     }
     if remaining.next().is_some() {
-        bail!("ZIP の項目が一致しません: {}", path.display());
+        bail!(trf!(
+            "ZIP entries do not match: {}",
+            "ZIP の項目が一致しません: {}",
+            path.display()
+        ));
     }
     Ok(Content::Files(entries))
 }
 
 fn validate_end(r: &mut (impl Read + Seek), start: u64, count: u64) -> Result<()> {
     let end = r.stream_position()?;
-    let size = end
-        .checked_sub(start)
-        .context("中央ディレクトリの位置が不正です")?;
+    let size = end.checked_sub(start).context(tr(
+        "Invalid central directory offset",
+        "中央ディレクトリの位置が不正です",
+    ))?;
     let mut header = [0u8; 22];
     r.read_exact(&mut header)?;
     let zip64 = header.starts_with(b"PK\x06\x06");
@@ -165,12 +213,15 @@ fn validate_end(r: &mut (impl Read + Seek), start: u64, count: u64) -> Result<()
                 && n(32) == count
                 && n(40) == size
                 && n(4) >= 44,
-            "ZIP64 の中央ディレクトリが一致しません"
+            tr(
+                "ZIP64 central directory does not match",
+                "ZIP64 の中央ディレクトリが一致しません"
+            )
         );
         r.seek(SeekFrom::Start(
             end.checked_add(12)
                 .and_then(|v| v.checked_add(n(4)))
-                .context("ZIP64 の長さが不正です")?,
+                .context(tr("Invalid ZIP64 length", "ZIP64 の長さが不正です"))?,
         ))?;
         let mut locator = [0; 20];
         r.read_exact(&mut locator)?;
@@ -178,7 +229,10 @@ fn validate_end(r: &mut (impl Read + Seek), start: u64, count: u64) -> Result<()
             locator.starts_with(b"PK\x06\x07")
                 && locator[4..8] == [0; 4]
                 && locator[16..] == 1u32.to_le_bytes(),
-            "ZIP64 の終端位置が不正です"
+            tr(
+                "Invalid ZIP64 end record offset",
+                "ZIP64 の終端位置が不正です"
+            )
         );
         r.read_exact(&mut header)?;
     }
@@ -193,7 +247,10 @@ fn validate_end(r: &mut (impl Read + Seek), start: u64, count: u64) -> Result<()
                 .all(|&n| n == count || (zip64 && n == 65535))
             && (length == size || (zip64 && length == u32::MAX as u64))
             && r.stream_position()?.checked_add(field(20)) == Some(r.seek(SeekFrom::End(0))?),
-        "中央ディレクトリの件数または長さが一致しません"
+        tr(
+            "The central directory entry count or length does not match",
+            "中央ディレクトリの件数または長さが一致しません"
+        )
     );
     Ok(())
 }
@@ -253,49 +310,88 @@ fn meta_from_entry(
                 && entry.crc32() == 0
                 && matches!(unix_type, None | Some(0 | 0o040000))
                 && entry.name_raw().ends_with(b"/"),
-            "データを含むディレクトリです"
+            tr(
+                "A directory entry contains data",
+                "データを含むディレクトリです"
+            )
         );
         return Ok(EntryStatus::Skip);
     }
     if entry.is_symlink() {
-        bail!("通常ファイル以外の項目です: {}", index);
+        bail!(trf!(
+            "Entry {} is not a regular file",
+            "通常ファイル以外の項目です: {}",
+            index
+        ));
     }
     if let Some(file_type) = unix_type
         && file_type != 0
         && file_type != 0o100000
     {
-        bail!("通常ファイル以外の項目です: {}", index);
+        bail!(trf!(
+            "Entry {} is not a regular file",
+            "通常ファイル以外の項目です: {}",
+            index
+        ));
     }
     if !SUPPORTED_COMPRESSION_METHODS.contains(&entry.compression()) {
-        bail!("未対応の圧縮方式です: {}", index);
+        bail!(trf!(
+            "Unsupported compression method for entry {}",
+            "未対応の圧縮方式です: {}",
+            index
+        ));
     }
     if entry.name_raw().len() > MAX_NAME_BYTES {
-        bail!("内部名が長すぎます: {}", index);
+        bail!(trf!(
+            "The name of entry {} is too long",
+            "内部名が長すぎます: {}",
+            index
+        ));
     }
     let name = entry
         .name()
-        .map_err(|error| anyhow::anyhow!("項目 {index} の内部名が不正です: {error}"))?
+        .map_err(|error| {
+            anyhow::anyhow!(trf!(
+                "Invalid name for entry {index}: {error}",
+                "項目 {index} の内部名が不正です: {error}"
+            ))
+        })?
         .into_owned();
     if name.is_empty() || name.contains('\0') {
-        bail!("項目 {index} の内部名が不正です");
+        bail!(trf!(
+            "Invalid name for entry {index}",
+            "項目 {index} の内部名が不正です"
+        ));
     }
     state.total_name_bytes = state
         .total_name_bytes
         .checked_add(name.len() as u64)
-        .context("内部名の合計が上限を超えています")?;
+        .context(tr(
+            "The total length of entry names exceeds the limit",
+            "内部名の合計が上限を超えています",
+        ))?;
     if state.total_name_bytes > MAX_TOTAL_NAME_BYTES {
-        bail!("内部名の合計が上限を超えています");
+        bail!(tr(
+            "The total length of entry names exceeds the limit",
+            "内部名の合計が上限を超えています"
+        ));
     }
     let size = entry.size();
     if state.strong && size > MAX_EXPANDED_ENTRY {
-        bail!("項目 {index} の展開後サイズが上限を超えています");
+        bail!(trf!(
+            "The expanded size of entry {index} exceeds the limit",
+            "項目 {index} の展開後サイズが上限を超えています"
+        ));
     }
-    state.total_size = state
-        .total_size
-        .checked_add(size)
-        .context("展開後サイズの合計を表せません")?;
+    state.total_size = state.total_size.checked_add(size).context(tr(
+        "The total expanded size is too large to represent",
+        "展開後サイズの合計を表せません",
+    ))?;
     if state.strong && state.total_size > MAX_EXPANDED_TOTAL {
-        bail!("展開後サイズの合計が上限を超えています");
+        bail!(tr(
+            "The total expanded size exceeds the limit",
+            "展開後サイズの合計が上限を超えています"
+        ));
     }
     Ok(EntryStatus::Meta(Meta {
         index,
@@ -316,28 +412,51 @@ fn expand_and_hash<R: Read>(reader: &mut R, meta: &Meta) -> Result<String> {
         crate::check()?;
         let read = match reader.read(&mut buffer) {
             Err(e) if e.kind() == io::ErrorKind::InvalidInput => {
-                bail!("項目 {} の圧縮データが不正です: {e}", meta.index)
+                bail!(trf!(
+                    "Invalid compressed data for entry {}: {e}",
+                    "項目 {} の圧縮データが不正です: {e}",
+                    meta.index
+                ))
             }
-            result => result.with_context(|| format!("項目 {} を展開できません", meta.index))?,
+            result => result.with_context(|| {
+                trf!(
+                    "Cannot extract entry {}",
+                    "項目 {} を展開できません",
+                    meta.index
+                )
+            })?,
         };
         if read == 0 {
             break;
         }
         let chunk = &buffer[..read];
-        total = total
-            .checked_add(chunk.len() as u64)
-            .context("展開後のサイズを表せません")?;
+        total = total.checked_add(chunk.len() as u64).context(tr(
+            "The expanded size is too large to represent",
+            "展開後のサイズを表せません",
+        ))?;
         if total > meta.size {
-            bail!("項目 {} が申告サイズを超えています", meta.index);
+            bail!(trf!(
+                "Entry {} exceeds its declared size",
+                "項目 {} が申告サイズを超えています",
+                meta.index
+            ));
         }
         hasher.update(chunk);
         crc.update(chunk);
     }
     if total != meta.size {
-        bail!("項目 {} のサイズが一致しません", meta.index);
+        bail!(trf!(
+            "The size of entry {} does not match",
+            "項目 {} のサイズが一致しません",
+            meta.index
+        ));
     }
     if crc.finalize() != meta.crc {
-        bail!("項目 {} の CRC が一致しません", meta.index);
+        bail!(trf!(
+            "The CRC of entry {} does not match",
+            "項目 {} の CRC が一致しません",
+            meta.index
+        ));
     }
     Ok(hasher.finalize().to_hex().to_string())
 }

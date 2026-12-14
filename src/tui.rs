@@ -1,3 +1,4 @@
+use crate::language::{tr, trf};
 use crate::model::*;
 use anyhow::Result;
 use crossterm::{
@@ -28,9 +29,9 @@ impl SortMode {
     }
     fn label(self) -> &'static str {
         match self {
-            Self::Path => "パス",
-            Self::Size => "サイズ↓",
-            Self::Kind => "種類",
+            Self::Path => tr("Path", "パス"),
+            Self::Size => tr("Size↓", "サイズ↓"),
+            Self::Kind => tr("Type", "種類"),
         }
     }
 }
@@ -143,19 +144,22 @@ fn ineligible_reason(
     action: Action,
 ) -> &'static str {
     if items.get(row.target).is_some() && !is_modifiable(items.len(), modifiable, row.target) {
-        return "保護";
+        return tr("Protected", "保護");
     }
     if row.manual && action != Action::Delete {
-        return "手動は削除のみ";
+        return tr(
+            "Manual selection is available only for deletion",
+            "手動は削除のみ",
+        );
     }
     if row.manual && !matches!(row.kind, Kind::Partial | Kind::UnionSubset) {
-        return "手動対象外";
+        return tr("Unavailable for manual selection", "手動対象外");
     }
     if action == Action::Hardlink && row.kind != Kind::Identical && !row.equivalent_link {
-        return "リンクは同一のみ";
+        return tr("Hard links require identical archives", "リンクは同一のみ");
     }
     if !eligible(items, modifiable, row, action) {
-        return "条件外";
+        return tr("Ineligible", "条件外");
     }
     ""
 }
@@ -188,23 +192,15 @@ fn estimate(items: &[Archive], selected: &HashSet<usize>) -> (u64, u64) {
     (logical, physical)
 }
 
-fn kind_label(kind: Kind) -> &'static str {
+fn kind_labels(kind: Kind) -> (&'static str, &'static str) {
     match kind {
-        Kind::Identical => "同一",
-        Kind::Equivalent => "等価",
-        Kind::Subset => "包含",
-        Kind::Partial => "部分",
-        Kind::Disjoint => "無関係",
-        Kind::Hardlinked => "リンク済",
-        Kind::UnionSubset => "複数書庫による包含",
-    }
-}
-
-fn action_label(action: Action) -> &'static str {
-    match action {
-        Action::Delete => "削除",
-        Action::Hardlink => "リンク",
-        Action::Quarantine => "隔離",
+        Kind::Identical => ("Identical", "同一"),
+        Kind::Equivalent => ("Equivalent", "等価"),
+        Kind::Subset => ("Contained", "包含"),
+        Kind::Partial => ("Partial overlap", "部分"),
+        Kind::Disjoint => ("Unrelated", "無関係"),
+        Kind::Hardlinked => ("Hard-linked", "リンク済"),
+        Kind::UnionSubset => ("Contained across archives", "複数書庫による包含"),
     }
 }
 
@@ -231,9 +227,14 @@ fn base_of(items: &[Archive], idx: usize) -> String {
 
 fn keeper_label(items: &[Archive], keepers: &[usize]) -> String {
     match keepers.len() {
-        0 => "なし".to_string(),
+        0 => tr("None", "なし").to_string(),
         1 => path_of(items, keepers[0]),
-        n => format!("{} 他{}件", path_of(items, keepers[0]), n - 1),
+        n => trf!(
+            "{} and {} more",
+            "{} 他{}件",
+            path_of(items, keepers[0]),
+            n - 1
+        ),
     }
 }
 
@@ -364,9 +365,9 @@ impl<'a> State<'a> {
             modifiable,
             action,
             hardlink_hint: if allow {
-                "同一・等価"
+                tr("identical or equivalent", "同一・等価")
             } else {
-                "同一のみ"
+                tr("identical only", "同一のみ")
             },
             rows,
             groups: Vec::new(),
@@ -400,7 +401,7 @@ impl<'a> State<'a> {
             SortMode::Path => self.rows.sort_by(|a, b| {
                 path_of(items, a.target)
                     .cmp(&path_of(items, b.target))
-                    .then_with(|| kind_label(a.kind).cmp(kind_label(b.kind)))
+                    .then_with(|| kind_labels(a.kind).1.cmp(kind_labels(b.kind).1))
             }),
             SortMode::Size => self.rows.sort_by(|a, b| {
                 items[b.target]
@@ -410,8 +411,9 @@ impl<'a> State<'a> {
                     .then_with(|| path_of(items, a.target).cmp(&path_of(items, b.target)))
             }),
             SortMode::Kind => self.rows.sort_by(|a, b| {
-                kind_label(a.kind)
-                    .cmp(kind_label(b.kind))
+                kind_labels(a.kind)
+                    .1
+                    .cmp(kind_labels(b.kind).1)
                     .then_with(|| path_of(items, a.target).cmp(&path_of(items, b.target)))
             }),
         }
@@ -613,6 +615,7 @@ impl<'a> State<'a> {
     }
 
     fn matches_query(&self, row: &Row, query_lower: &str) -> bool {
+        let (en, ja) = kind_labels(row.kind);
         path_of(self.items, row.target)
             .to_lowercase()
             .contains(query_lower)
@@ -620,7 +623,7 @@ impl<'a> State<'a> {
                 .keepers
                 .iter()
                 .any(|&k| path_of(self.items, k).to_lowercase().contains(query_lower))
-            || kind_label(row.kind).contains(query_lower)
+            || tr(en, ja).to_lowercase().contains(query_lower)
     }
 
     fn jump_search(&mut self, forward: bool) {
@@ -666,19 +669,40 @@ impl<'a> State<'a> {
 
     fn help_lines(&self) -> Vec<String> {
         [
-            "キー一覧  [ ] 横移動  ↑↓ 縦移動",
-            "↑/↓・j/k: 移動",
-            "Space: 個別選択 (保護・保存先は不可)",
-            "a: 安全一括切替",
-            "Tab/z・←/→: 現在のグループを折りたたむ/展開する",
-            "/: パス検索 Enter: 次の一致 Esc: 取消",
-            "n/N: 次/前の検索一致",
-            "s: ソート切替 (パス→サイズ→種類)",
-            "PgUp/PgDn: ページ移動 Home/End: 先頭/末尾",
-            "d: 削除 h: リンク v: 隔離 t: 動作切替",
-            "Enter: 実行前確認",
-            "Esc/q: キャンセル",
-            "?: この一覧を閉じる",
+            tr(
+                "Keys  [ ] Scroll sideways  ↑↓ Scroll vertically",
+                "キー一覧  [ ] 横移動  ↑↓ 縦移動",
+            ),
+            tr("↑/↓ or j/k  Move", "↑/↓・j/k: 移動"),
+            tr(
+                "Space  Toggle selection for eligible targets",
+                "Space: 個別選択 (保護・保存先は不可)",
+            ),
+            tr("a  Toggle all safe targets", "a: 安全一括切替"),
+            tr(
+                "Tab/z or ←/→  Collapse or expand the current group",
+                "Tab/z・←/→: 現在のグループを折りたたむ/展開する",
+            ),
+            tr(
+                "/  Search paths   Enter  Next match   Esc  Cancel",
+                "/: パス検索 Enter: 次の一致 Esc: 取消",
+            ),
+            tr("n/N  Next or previous match", "n/N: 次/前の検索一致"),
+            tr(
+                "s  Cycle sort order (path, size, type)",
+                "s: ソート切替 (パス→サイズ→種類)",
+            ),
+            tr(
+                "PgUp/PgDn  Page up or down   Home/End  Start or end",
+                "PgUp/PgDn: ページ移動 Home/End: 先頭/末尾",
+            ),
+            tr(
+                "d  Delete   h  Hard link   v  Quarantine   t  Cycle action",
+                "d: 削除 h: リンク v: 隔離 t: 動作切替",
+            ),
+            tr("Enter  Review selected operations", "Enter: 実行前確認"),
+            tr("Esc/q  Cancel", "Esc/q: キャンセル"),
+            tr("?  Close help", "?: この一覧を閉じる"),
         ]
         .iter()
         .map(|s| s.to_string())
@@ -696,15 +720,17 @@ impl<'a> State<'a> {
         let safe_count = self.selected_safe_rows();
         let manual_count = targets.len() - safe_count;
         let mut lines = vec![
-            "実行前確認".to_string(),
-            format!(
+            tr("Review selected operations", "実行前確認").to_string(),
+            trf!(
+                "Action: {}  Selected: {} ({} safe, {} manual)",
                 "動作:{} 選択:{}件 (安全{}件 手動{}件)",
-                action_label(action),
+                action.label(),
                 targets.len(),
                 safe_count,
                 manual_count
             ),
-            format!(
+            trf!(
+                "Estimated savings: {} logical, {} physical (last link only)",
                 "削減見込み 論理:{} 物理:{} (最後のリンクのみ)",
                 fmt_size(logical),
                 fmt_size(physical)
@@ -712,13 +738,13 @@ impl<'a> State<'a> {
             String::new(),
         ];
         if action == Action::Hardlink {
-            lines.push("内容と属性を共有します。一方の編集は両方に反映されます。".into());
+            lines.push(tr("Hard links share content and attributes. Edits through either path affect both.", "内容と属性を共有します。一方の編集は両方に反映されます。").into());
             if self
                 .rows
                 .iter()
                 .any(|r| r.kind == Kind::Equivalent && targets.contains(&r.target))
             {
-                lines.push("内部名・構造・圧縮方式も保存先のものに置き換わります。".into());
+                lines.push(tr("The hard link uses the entry names, structure, and compression of the archive you keep.", "内部名・構造・圧縮方式も保存先のものに置き換わります。").into());
             }
         }
         let mut sorted: Vec<usize> = targets.into_iter().collect();
@@ -731,7 +757,13 @@ impl<'a> State<'a> {
             ));
         }
         lines.push(String::new());
-        lines.push("Enter/y: 実行  n/Esc/q: 戻る".to_string());
+        lines.push(
+            tr(
+                "Enter/y  Execute   n/Esc/q  Back",
+                "Enter/y: 実行  n/Esc/q: 戻る",
+            )
+            .to_string(),
+        );
         lines
     }
 
@@ -756,14 +788,14 @@ impl<'a> State<'a> {
             estimate(self.items, &targets)
         };
         let mut lines = vec![
-            format!(
-                "zipdupes 動作:{} 選択:{}件 対象:{}行",
-                action_label(*self.action),
+            trf!(
+                "zipdupes  Action: {}  Selected: {}  Rows: {}", "zipdupes 動作:{} 選択:{}件 対象:{}行",
+                self.action.label(),
                 targets.len(),
                 self.rows.len()
             ),
-            format!(
-                "削減見込み 論理:{} 物理:{} (最後のリンクのみ) ソート:{} 検索:{}",
+            trf!(
+                "Estimated savings: {} logical, {} physical (last link only)  Sort: {}  Search: {}", "削減見込み 論理:{} 物理:{} (最後のリンクのみ) ソート:{} 検索:{}",
                 fmt_size(logical),
                 fmt_size(physical),
                 self.sort.label(),
@@ -773,13 +805,13 @@ impl<'a> State<'a> {
                     self.query.clone()
                 }
             ),
-            "[ ] で横移動。安全は初期選択済み / 手動(部分・複数書庫による包含)は削除時のみ個別選択 / 保護・保存先は選択不可"
+            tr("[ ] Scroll sideways. Safe targets start selected. Select manual targets individually for deletion. Protected archives and archives to keep are ineligible.", "[ ] で横移動。安全は初期選択済み / 手動(部分・複数書庫による包含)は削除時のみ個別選択 / 保護・保存先は選択不可")
                 .to_string(),
         ];
         let body_len = height.saturating_sub(5).max(1);
         let visible = self.visible_lines();
         if self.rows.is_empty() {
-            lines.push("選択対象がありません".to_string());
+            lines.push(tr("No targets to select", "選択対象がありません").to_string());
         } else {
             let cursor_line = visible
                 .iter()
@@ -828,10 +860,15 @@ impl<'a> State<'a> {
                                     && eligible(self.items, self.modifiable, row, *self.action)
                             })
                             .count();
-                        format!(
+                        trf!(
+                            "{}{} Keep: {}  Targets: {}  Selected: {}",
                             "{}{} 保存先: {} 対象{}件 選択{}件",
                             arrow,
-                            if protected { "[保護]" } else { "" },
+                            if protected {
+                                tr("[Protected]", "[保護]")
+                            } else {
+                                ""
+                            },
                             keeper_label(self.items, &group.keepers),
                             group.rows.len(),
                             selected_in_group
@@ -843,27 +880,33 @@ impl<'a> State<'a> {
                         let mark = if ri == self.cursor { ">" } else { " " };
                         let check = if !is_modifiable(self.items.len(), self.modifiable, row.target)
                         {
-                            "[保護]"
+                            tr("[Protected]", "[保護]")
                         } else if self.selected.contains(&row.target) {
                             "[x]"
                         } else {
                             "[ ]"
                         };
-                        let source = if row.manual { "手動" } else { "安全" };
+                        let source = if row.manual {
+                            tr("Manual", "手動")
+                        } else {
+                            tr("Safe", "安全")
+                        };
                         let reason =
                             ineligible_reason(self.items, self.modifiable, row, *self.action);
+                        let (en, ja) = kind_labels(row.kind);
+                        let kind = tr(en, ja);
                         let keeper = row
                             .keepers
                             .first()
                             .map(|&k| base_of(self.items, k))
-                            .unwrap_or_else(|| "なし".to_string());
+                            .unwrap_or_else(|| tr("None", "なし").to_string());
                         if reason.is_empty() {
                             format!(
                                 "{} {} {} {} {} ({}) -> {}",
                                 mark,
                                 check,
                                 source,
-                                kind_label(row.kind),
+                                kind,
                                 clean(&target.path.display().to_string()),
                                 fmt_size(target.stamp.size),
                                 keeper
@@ -874,7 +917,7 @@ impl<'a> State<'a> {
                                 mark,
                                 check,
                                 source,
-                                kind_label(row.kind),
+                                kind,
                                 clean(&target.path.display().to_string()),
                                 fmt_size(target.stamp.size),
                                 keeper,
@@ -889,16 +932,21 @@ impl<'a> State<'a> {
             lines.push(String::new());
         }
         lines.push(
-            "↑↓/jk:移動 Space:選択 a:安全一括 Tab:折りたたみ /:検索 s:ソート PgUp/PgDn:ページ Enter:確認 Esc/q:中止 d:削除 h:リンク v:隔離 ?:キー"
+            tr("↑↓/jk Move  Space Select  a Safe  Tab Fold  / Search  s Sort  PgUp/PgDn Page  Enter Review  Esc/q Cancel  d Delete  h Hard link  v Quarantine  ? Help", "↑↓/jk:移動 Space:選択 a:安全一括 Tab:折りたたみ /:検索 s:ソート PgUp/PgDn:ページ Enter:確認 Esc/q:中止 d:削除 h:リンク v:隔離 ?:キー")
                 .to_string(),
         );
         if self.searching {
-            lines.push(format!("検索中: {}_ Enter:移動 Esc:取消", self.query));
+            lines.push(trf!(
+                "Search: {}_  Enter Next match  Esc Cancel",
+                "検索中: {}_ Enter:移動 Esc:取消",
+                self.query
+            ));
         } else {
-            lines.push(format!(
+            lines.push(trf!(
+                "d Delete  h Hard link ({})  v Quarantine  Current: {}",
                 "d:削除 h:リンク({}) v:隔離 現在:{}",
                 self.hardlink_hint,
-                action_label(*self.action)
+                self.action.label()
             ));
         }
         lines
@@ -1124,7 +1172,7 @@ mod tests {
             keepers: vec![0],
             kind: Kind::Equivalent,
         }];
-        for (allow, hint) in [(false, "同一のみ"), (true, "同一・等価")] {
+        for (allow, hint) in [(false, "identical only"), (true, "identical or equivalent")] {
             let mut action = Action::Hardlink;
             let mut state = State::new(&items, &[true, true], &mut action, &choices, &[], allow);
             assert_eq!(state.selected.contains(&1), allow);

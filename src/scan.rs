@@ -1,3 +1,4 @@
+use crate::language::{tr, trf};
 use crate::{archive, check, db::Db, model::*, os};
 use anyhow::{Result, ensure};
 use rayon::prelude::*;
@@ -34,8 +35,11 @@ pub fn canonical(p: &Path) -> Result<PathBuf> {
         }
         ensure!(
             !os::is_link(&fs::symlink_metadata(&dir)?),
-            "リンク経由のパスは使用できません: {}",
-            p.display()
+            trf!(
+                "The path passes through a link: {}",
+                "リンク経由のパスは使用できません: {}",
+                p.display()
+            )
         );
     }
     Ok(p.canonicalize()?)
@@ -44,7 +48,13 @@ pub fn roots(paths: &[PathBuf]) -> Result<Vec<PathBuf>> {
     let mut out = Vec::new();
     for p in paths {
         let p = canonical(p)?;
-        ensure!(p.is_dir(), "入力にはディレクトリを指定してください");
+        ensure!(
+            p.is_dir(),
+            tr(
+                "Specify a directory as input",
+                "入力にはディレクトリを指定してください"
+            )
+        );
         if !out.contains(&p) {
             out.push(p);
         }
@@ -78,7 +88,7 @@ pub struct Scan {
 impl Scan {
     fn warn(&mut self, e: impl std::fmt::Display) {
         self.warnings += 1;
-        eprintln!("警告: {e}");
+        eprintln!("{}", trf!("Warning: {e}", "警告: {e}"));
     }
 }
 struct File {
@@ -105,7 +115,7 @@ pub fn scan(
     let mut sizes = HashMap::<u64, (usize, bool)>::new();
     let progress = std::io::stderr().is_terminal();
     if progress {
-        eprintln!("書庫を検索しています…");
+        eprintln!("{}", tr("Searching for archives…", "書庫を検索しています…"));
     }
     for root in roots {
         for entry in WalkDir::new(root)
@@ -222,9 +232,13 @@ pub fn scan(
     }
     if progress {
         eprintln!(
-            "{} 実体を照合します。キャッシュ {} 件",
-            files.len(),
-            out.cache_hits
+            "{}",
+            trf!(
+                "Checking {} files. Cache hits: {}",
+                "{} 実体を照合します。キャッシュ {} 件",
+                files.len(),
+                out.cache_hits
+            )
         )
     }
     files.par_iter_mut().try_for_each(|f| -> Result<()> {
@@ -279,7 +293,11 @@ pub fn scan(
                 Ok(stamp) => item.stamp = stamp,
                 Err(_) => {
                     check()?;
-                    out.warn(format!("走査中に変更されました: {}", item.path.display()));
+                    out.warn(trf!(
+                        "The file changed during scanning: {}",
+                        "走査中に変更されました: {}",
+                        item.path.display()
+                    ));
                     continue;
                 }
             }
@@ -340,8 +358,11 @@ pub fn deepen(db: &Db, scan: &mut Scan, indices: &std::collections::HashSet<usiz
             if stamp != a.stamp {
                 ensure!(
                     *content == archive::parse(&a.path, true)? && os::stamp(&a.path)? == stamp,
-                    "展開中に書庫が変更されました: {}",
-                    a.path.display()
+                    trf!(
+                        "The archive changed during extraction: {}",
+                        "展開中に書庫が変更されました: {}",
+                        a.path.display()
+                    )
                 );
                 a.stamp = stamp;
             }
@@ -365,13 +386,19 @@ pub fn recheck(a: &Archive) -> Result<Stamp> {
     }
     ensure!(
         os::inode_drift(&a.path, &a.stamp, &current) && canonical(&a.path)? == a.path,
-        "実体または更新情報が変わりました: {}",
-        a.path.display()
+        trf!(
+            "The file or its timestamps changed: {}",
+            "実体または更新情報が変わりました: {}",
+            a.path.display()
+        )
     );
     ensure!(
         archive::matches_previous(a)? && os::stamp(&a.path)? == current,
-        "再検証に失敗しました: {}",
-        a.path.display()
+        trf!(
+            "Recheck failed: {}",
+            "再検証に失敗しました: {}",
+            a.path.display()
+        )
     );
     Ok(current)
 }
