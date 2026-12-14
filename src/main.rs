@@ -8,6 +8,7 @@ mod model;
 mod os;
 mod planner;
 mod preferences;
+mod progress;
 mod scan;
 mod tui;
 
@@ -448,6 +449,7 @@ fn run() -> Result<()> {
         [scope],
     )?;
     let id = db.0.last_insert_rowid();
+    let progress = progress::Progress::new();
     let mut scanned = scan::scan(
         &db,
         &roots,
@@ -455,6 +457,7 @@ fn run() -> Result<()> {
         &allowed,
         verify || input.hash_all,
         verify,
+        &progress,
     )?;
     let paths = scanned.items.len();
     let mut plan_candidates = None;
@@ -466,13 +469,13 @@ fn run() -> Result<()> {
                 .map(|a| scan::selected(&a.roots, &allowed))
                 .collect();
             if f.verification == Verification::Full || f.needs_plan() {
-                plan_candidates = deepen_find(&db, &mut scanned, &mut writable, f)?;
+                plan_candidates = deepen_find(&db, &mut scanned, &mut writable, f, &progress)?;
             }
             writable
         }
         Command::Verify { deep: true, .. } => {
             let indices = (0..scanned.items.len()).collect();
-            scan::deepen(&db, &mut scanned, &indices)?;
+            scan::deepen(&db, &mut scanned, &indices, &progress)?;
             Vec::new()
         }
         _ => Vec::new(),
@@ -576,6 +579,7 @@ fn deepen_find(
     scanned: &mut scan::Scan,
     writable: &mut Vec<bool>,
     f: &Find,
+    progress: &progress::Progress,
 ) -> Result<Option<u64>> {
     let mut indices = HashSet::new();
     let plan_only = f.dry_run
@@ -601,7 +605,7 @@ fn deepen_find(
         indices.extend(h.others);
         check()
     })?;
-    scan::deepen(db, scanned, &indices)?;
+    scan::deepen(db, scanned, &indices, progress)?;
     if !plan_only {
         return Ok(None);
     }

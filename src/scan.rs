@@ -1,4 +1,5 @@
 use crate::language::{tr, trf};
+use crate::progress::Progress;
 use crate::{archive, check, db::Db, model::*, os};
 use anyhow::{Result, ensure};
 use rayon::prelude::*;
@@ -109,16 +110,14 @@ pub fn scan(
     allowed: &[usize],
     hash_all: bool,
     fresh: bool,
+    progress: &Progress,
 ) -> Result<Scan> {
     let mut out = Scan::default();
     let mut files = BTreeMap::<String, File>::new();
     let mut sizes = HashMap::<u64, (usize, bool)>::new();
-    let progress = std::io::stderr().is_terminal();
-    if progress {
-        eprintln!("{}", tr("Searching for archives…", "書庫を検索しています…"));
-    }
+    let phase = progress.phase(tr("Searching for archives…", "書庫を検索しています…"), None);
     for root in roots {
-        for entry in WalkDir::new(root)
+        let paths = WalkDir::new(root)
             .follow_links(false)
             .follow_root_links(false)
             .into_iter()
@@ -126,46 +125,72 @@ pub fn scan(
                 if d.depth() > 0 && d.file_type().is_dir() && roots.iter().any(|r| r == d.path()) {
                     return false;
                 }
-                !d.file_type().is_symlink()
-                    && !fs::symlink_metadata(d.path()).is_ok_and(|m| os::is_link(&m))
+                if d.file_type().is_symlink() {
+                    return false;
+                }
+                #[cfg(windows)]
+                if d.file_type().is_file() && (!opt.extensionless || d.path().extension().is_some())
+                {
+                    use walkdir::os::windows::MetadataExt;
+                    use windows_sys::Win32::Storage::FileSystem::FILE_ATTRIBUTE_REPARSE_POINT;
+                    return d
+                        .metadata()
+                        .is_ok_and(|m| m.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT == 0);
+                }
+                !fs::symlink_metadata(d.path()).is_ok_and(|m| os::is_link(&m))
             })
-        {
+            .filter_map(|entry| {
+                if let Err(e) = check() {
+                    return Some(Err(e));
+                }
+                let e = match entry {
+                    Ok(e) => e,
+                    Err(e) => {
+                        out.unreadable.push(e.path().unwrap_or(root).to_owned());
+                        out.warn(e);
+                        return None;
+                    }
+                };
+                if !e.file_type().is_file() {
+                    return None;
+                }
+                match zip(e.path(), opt.extensionless) {
+                    Ok(true) => Some(Ok(e.into_path())),
+                    Ok(false) => None,
+                    Err(err) => {
+                        out.warn(format!("{}: {err}", e.path().display()));
+                        None
+                    }
+                }
+            });
+        let mut stamps = paths
+            .enumerate()
+            .par_bridge()
+            .map(|(index, path)| {
+                let p = path?;
+                let stamp = os::stamp(&p);
+                phase.tick();
+                Ok((index, p, stamp))
+            })
+            .collect::<Result<Vec<_>>>()?;
+        stamps.sort_unstable_by_key(|s| s.0);
+        for (_, p, stamp) in stamps {
             check()?;
-            let e = match entry {
-                Ok(e) => e,
-                Err(e) => {
-                    out.unreadable.push(e.path().unwrap_or(root).to_owned());
-                    out.warn(e);
-                    continue;
-                }
-            };
-            if !e.file_type().is_file() {
-                continue;
-            }
-            let p = e.path();
-            match zip(p, opt.extensionless) {
-                Ok(false) => continue,
-                Err(e) => {
-                    out.warn(format!("{}: {e}", p.display()));
-                    continue;
-                }
-                _ => {}
-            }
-            let in_scope = allowed.is_empty() || selected(&member(p, roots), allowed);
-            let stamp = match os::stamp(p) {
+            let in_scope = allowed.is_empty() || selected(&member(&p, roots), allowed);
+            let stamp = match stamp {
                 Ok(s) => s,
                 Err(e) => {
                     out.warn(format!("{}: {e}", p.display()));
                     if out.items.iter().any(|a| a.path == p) {
                         continue;
                     }
-                    let Ok(meta) = fs::symlink_metadata(p) else {
+                    let Ok(meta) = fs::symlink_metadata(&p) else {
                         continue;
                     };
                     if !meta.is_file() || os::is_link(&meta) {
                         continue;
                     }
-                    let content = archive::parse(p, false).unwrap_or_else(failure);
+                    let content = archive::parse(&p, false).unwrap_or_else(failure);
                     let stamp = Stamp {
                         id: String::new(),
                         size: meta.len(),
@@ -175,8 +200,8 @@ pub fn scan(
                         allocated: 0,
                     };
                     out.items.push(Archive {
-                        path: p.to_owned(),
-                        roots: member(p, roots),
+                        roots: member(&p, roots),
+                        path: p,
                         stamp,
                         hash: None,
                         content: Arc::new(content),
@@ -199,23 +224,22 @@ pub fn scan(
                     cached: false,
                 }
             });
-            if !f.paths.iter().any(|v| v == p) {
-                f.paths.push(p.to_owned())
+            if !f.paths.contains(&p) {
+                f.paths.push(p)
             }
         }
     }
+    phase.finish();
     let needs_hash = |size| {
         let (count, selected) = sizes[&size];
         hash_all || (count > 1 && selected)
     };
-    for item in &mut out.items {
-        check()?;
-        if needs_hash(item.stamp.size) {
-            item.hash = archive::hash(&item.path).ok();
-        }
-    }
     let mut files: Vec<_> = files.into_values().collect();
     if !opt.rehash && !fresh {
+        let phase = progress.phase(
+            tr("Checking the cache", "キャッシュを照合"),
+            Some(files.len()),
+        );
         let tx = db.0.unchecked_transaction()?;
         for f in &mut files {
             check()?;
@@ -227,10 +251,12 @@ pub fn scan(
                 f.cached = true;
                 out.cache_hits += 1;
             }
+            phase.tick();
         }
         tx.commit()?;
+        phase.finish();
     }
-    if progress {
+    if std::io::stderr().is_terminal() {
         eprintln!(
             "{}",
             trf!(
@@ -241,6 +267,17 @@ pub fn scan(
             )
         )
     }
+    let phase = progress.phase(
+        tr("Checking file hashes", "ハッシュを確認"),
+        Some(files.len() + out.items.len()),
+    );
+    for item in &mut out.items {
+        check()?;
+        if needs_hash(item.stamp.size) {
+            item.hash = archive::hash(&item.path).ok();
+        }
+        phase.tick();
+    }
     files.par_iter_mut().try_for_each(|f| -> Result<()> {
         check()?;
         if needs_hash(f.stamp.size) && f.hash.is_none() {
@@ -250,8 +287,10 @@ pub fn scan(
                 Err(e) => f.content = Some(Arc::new(Content::Unreadable(e.to_string()))),
             }
         }
+        phase.tick();
         Ok(())
     })?;
+    phase.finish();
     let mut groups = BTreeMap::<String, Vec<File>>::new();
     for f in files {
         groups
@@ -264,6 +303,10 @@ pub fn scan(
             .push(f);
     }
     let mut groups: Vec<_> = groups.into_values().collect();
+    let phase = progress.phase(
+        tr("Analyzing archive groups", "書庫のグループを解析"),
+        Some(groups.len()),
+    );
     groups.par_iter_mut().try_for_each(|group| -> Result<()> {
         check()?;
         let content = group
@@ -276,39 +319,58 @@ pub fn scan(
             f.cached = f.cached && f.content.as_ref() == Some(&content);
             f.content = Some(content.clone())
         }
+        phase.tick();
         Ok(())
     })?;
-    let mut changed = Vec::new();
+    phase.finish();
+    let mut pending = Vec::new();
     for f in groups.into_iter().flatten() {
         let content = f.content.unwrap();
         for path in f.paths {
-            let mut item = Archive {
+            check()?;
+            let item = Archive {
                 roots: member(&path, roots),
                 path,
                 stamp: f.stamp.clone(),
                 hash: f.hash.clone(),
                 content: content.clone(),
             };
-            match recheck(&item) {
-                Ok(stamp) => item.stamp = stamp,
-                Err(_) => {
-                    check()?;
-                    out.warn(trf!(
-                        "The file changed during scanning: {}",
-                        "走査中に変更されました: {}",
-                        item.path.display()
-                    ));
-                    continue;
-                }
-            }
-            if let Content::Invalid(msg) | Content::Unreadable(msg) = content.as_ref() {
-                out.warn(format!("{}: {msg}", item.path.display()));
-            }
-            if (!f.cached || item.stamp != f.stamp) && !matches!(*content, Content::Unreadable(_)) {
-                changed.push(out.items.len());
-            }
-            out.items.push(item);
+            pending.push((item, f.cached));
         }
+    }
+    let phase = progress.phase(
+        tr("Rechecking files", "ファイルを再確認"),
+        Some(pending.len()),
+    );
+    let stamps = pending
+        .par_iter()
+        .map(|(item, _)| {
+            check()?;
+            let stamp = recheck(item).ok();
+            phase.tick();
+            Ok(stamp)
+        })
+        .collect::<Result<Vec<_>>>()?;
+    phase.finish();
+    let mut changed = Vec::new();
+    for ((mut item, cached), stamp) in pending.into_iter().zip(stamps) {
+        check()?;
+        let Some(stamp) = stamp else {
+            out.warn(trf!(
+                "The file changed during scanning: {}",
+                "走査中に変更されました: {}",
+                item.path.display()
+            ));
+            continue;
+        };
+        if let Content::Invalid(msg) | Content::Unreadable(msg) = item.content.as_ref() {
+            out.warn(format!("{}: {msg}", item.path.display()));
+        }
+        if (!cached || stamp != item.stamp) && !matches!(*item.content, Content::Unreadable(_)) {
+            changed.push(out.items.len());
+        }
+        item.stamp = stamp;
+        out.items.push(item);
     }
     let tx = db.0.unchecked_transaction()?;
     check()?;
@@ -329,7 +391,16 @@ pub fn scan(
         .sort_by(|a, b| (&a.roots[0], &a.path).cmp(&(&b.roots[0], &b.path)));
     Ok(out)
 }
-pub fn deepen(db: &Db, scan: &mut Scan, indices: &std::collections::HashSet<usize>) -> Result<()> {
+pub fn deepen(
+    db: &Db,
+    scan: &mut Scan,
+    indices: &std::collections::HashSet<usize>,
+    progress: &Progress,
+) -> Result<()> {
+    let phase = progress.phase(
+        tr("Verifying extracted contents", "展開した内容を検証"),
+        Some(indices.len()),
+    );
     let mut known = HashMap::new();
     let tx = db.0.unchecked_transaction()?;
     for i in 0..scan.items.len() {
@@ -339,6 +410,7 @@ pub fn deepen(db: &Db, scan: &mut Scan, indices: &std::collections::HashSet<usiz
         check()?;
         let a = &mut scan.items[i];
         if !matches!(&*a.content, Content::Files(_)) {
+            phase.tick();
             continue;
         }
         if !a.stamp.reliable() {
@@ -371,11 +443,16 @@ pub fn deepen(db: &Db, scan: &mut Scan, indices: &std::collections::HashSet<usiz
         }
         if let Content::Invalid(msg) | Content::Unreadable(msg) = &*a.content {
             let warning = format!("{}: {msg}", a.path.display());
+            if std::io::stderr().is_terminal() {
+                eprintln!();
+            }
             scan.warn(warning);
         }
+        phase.tick();
     }
     check()?;
     tx.commit()?;
+    phase.finish();
     Ok(())
 }
 
