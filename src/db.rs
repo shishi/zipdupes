@@ -72,21 +72,15 @@ fn count(conn: &Connection, sql: &str) -> Result<i64> {
 
 fn fetch_hash(conn: &Connection, id: &str) -> Result<Option<String>> {
     Ok(conn
-        .query_row(
-            "SELECT hash FROM file_hashes WHERE file_id = ?1",
-            params![id],
-            |r| r.get(0),
-        )
+        .prepare_cached("SELECT hash FROM file_hashes WHERE file_id = ?1")?
+        .query_row(params![id], |r| r.get(0))
         .optional()?)
 }
 
 fn fetch_content(conn: &Connection, id: &str) -> Result<Option<Content>> {
     let kind: Option<String> = conn
-        .query_row(
-            "SELECT kind FROM contents WHERE file_id = ?1",
-            params![id],
-            |r| r.get(0),
-        )
+        .prepare_cached("SELECT kind FROM contents WHERE file_id = ?1")?
+        .query_row(params![id], |r| r.get(0))
         .optional()?;
     let Some(kind) = kind else {
         return Ok(None);
@@ -95,16 +89,13 @@ fn fetch_content(conn: &Connection, id: &str) -> Result<Option<Content>> {
         "encrypted" => Ok(Some(Content::Encrypted)),
         "invalid" => {
             let message: Option<String> = conn
-                .query_row(
-                    "SELECT message FROM content_invalid WHERE file_id = ?1",
-                    params![id],
-                    |r| r.get(0),
-                )
+                .prepare_cached("SELECT message FROM content_invalid WHERE file_id = ?1")?
+                .query_row(params![id], |r| r.get(0))
                 .optional()?;
             Ok(Some(Content::Invalid(message.unwrap_or_default())))
         }
         "files" => {
-            let mut stmt = conn.prepare(
+            let mut stmt = conn.prepare_cached(
                 "SELECT e.name, e.crc, e.size, s.strong FROM entries e \
                  LEFT JOIN entry_strong s ON s.file_id = e.file_id AND s.idx = e.idx \
                  WHERE e.file_id = ?1 ORDER BY e.idx",
@@ -218,11 +209,8 @@ impl Db {
     pub fn load(&self, s: &Stamp) -> Result<Option<(Option<String>, Content)>> {
         let stamp: Option<(i64, i64, i64)> = self
             .0
-            .query_row(
-                "SELECT size, mtime, changed FROM files WHERE id = ?1",
-                params![s.id],
-                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
-            )
+            .prepare_cached("SELECT size, mtime, changed FROM files WHERE id = ?1")?
+            .query_row(params![s.id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
             .optional()?;
         let Some((size, mtime, changed)) = stamp else {
             return Ok(None);
@@ -240,13 +228,17 @@ impl Db {
         if matches!(*a.content, Content::Unreadable(_)) {
             return Ok(());
         }
+        self.save_content(a)?;
+        self.save_path(a, &Db::encode(&a.path))
+    }
+
+    pub fn save_content(&self, a: &Archive) -> Result<()> {
         let tx = &self.0;
         let existing_stamp: Option<(i64, i64, i64)> = tx
-            .query_row(
-                "SELECT size, mtime, changed FROM files WHERE id = ?1",
-                params![a.stamp.id],
-                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
-            )
+            .prepare_cached("SELECT size, mtime, changed FROM files WHERE id = ?1")?
+            .query_row(params![a.stamp.id], |r| {
+                Ok((r.get(0)?, r.get(1)?, r.get(2)?))
+            })
             .optional()?;
         let same_stamp =
             existing_stamp == Some((a.stamp.size as i64, a.stamp.modified, a.stamp.changed));
@@ -265,7 +257,6 @@ impl Db {
                 .as_ref()
                 .is_some_and(|old| old == a.content.as_ref())
         {
-            tx.execute("INSERT INTO paths VALUES(?,?,?) ON CONFLICT(path) DO UPDATE SET file_id=excluded.file_id,seen_at=excluded.seen_at",params![encode(&a.path),a.stamp.id,now()])?;
             return Ok(());
         }
         let existing_hash = if same_info {
@@ -347,13 +338,17 @@ impl Db {
                 params![a.stamp.id, hash],
             )?;
         }
-        tx.execute(
-            "INSERT INTO paths(path, file_id, seen_at) VALUES(?1, ?2, ?3) \
+        Ok(())
+    }
+
+    fn save_path(&self, a: &Archive, path: &[u8]) -> Result<()> {
+        self.0
+            .prepare_cached(
+                "INSERT INTO paths(path, file_id, seen_at) VALUES(?1, ?2, ?3) \
              ON CONFLICT(path) DO UPDATE SET file_id = excluded.file_id, \
              seen_at = excluded.seen_at",
-            params![Db::encode(&a.path), a.stamp.id, now()],
-        )?;
-
+            )?
+            .execute(params![path, a.stamp.id, now()])?;
         Ok(())
     }
 
@@ -418,27 +413,20 @@ impl Db {
                 .collect::<Result<Vec<_>>>()?
         };
         let tx = &self.0;
-        tx.execute(
+        tx.prepare_cached(
             "INSERT OR IGNORE INTO files(id, size, mtime, changed) VALUES(?1, ?2, ?3, ?4)",
-            params![
-                a.stamp.id,
-                a.stamp.size as i64,
-                a.stamp.modified,
-                a.stamp.changed
-            ],
-        )?;
+        )?
+        .execute(params![
+            a.stamp.id,
+            a.stamp.size as i64,
+            a.stamp.modified,
+            a.stamp.changed
+        ])?;
         let path = Db::encode(&a.path);
-        tx.execute(
-            "INSERT INTO paths(path, file_id, seen_at) VALUES(?1, ?2, ?3) \
-             ON CONFLICT(path) DO UPDATE SET file_id = excluded.file_id, \
-             seen_at = excluded.seen_at",
-            params![path, a.stamp.id, now()],
-        )?;
+        self.save_path(a, &path)?;
         for root in &resolved {
-            tx.execute(
-                "INSERT OR IGNORE INTO path_roots(path, root) VALUES(?1, ?2)",
-                params![path, Db::encode(root)],
-            )?;
+            tx.prepare_cached("INSERT OR IGNORE INTO path_roots(path, root) VALUES(?1, ?2)")?
+                .execute(params![path, Db::encode(root)])?;
         }
 
         Ok(())

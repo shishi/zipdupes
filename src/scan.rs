@@ -86,6 +86,7 @@ struct File {
     stamp: Stamp,
     hash: Option<String>,
     content: Option<Arc<Content>>,
+    cached: bool,
 }
 pub fn selected(membership: &[usize], allowed: &[usize]) -> bool {
     allowed.is_empty() || membership.iter().all(|i| allowed.contains(i))
@@ -185,6 +186,7 @@ pub fn scan(
                     stamp,
                     hash: None,
                     content: None,
+                    cached: false,
                 }
             });
             if !f.paths.iter().any(|v| v == p) {
@@ -204,15 +206,19 @@ pub fn scan(
     }
     let mut files: Vec<_> = files.into_values().collect();
     if !opt.rehash && !fresh {
+        let tx = db.0.unchecked_transaction()?;
         for f in &mut files {
+            check()?;
             if let Some((hash, content)) = db.load(&f.stamp)?
                 && !matches!(content, Content::Invalid(_))
             {
                 f.hash = hash;
                 f.content = Some(Arc::new(content));
+                f.cached = true;
                 out.cache_hits += 1;
             }
         }
+        tx.commit()?;
     }
     if progress {
         eprintln!(
@@ -224,6 +230,7 @@ pub fn scan(
     files.par_iter_mut().try_for_each(|f| -> Result<()> {
         check()?;
         if needs_hash(f.stamp.size) && f.hash.is_none() {
+            f.cached = false;
             match archive::hash(&f.paths[0]) {
                 Ok(h) => f.hash = Some(h),
                 Err(e) => f.content = Some(Arc::new(Content::Unreadable(e.to_string()))),
@@ -252,10 +259,12 @@ pub fn scan(
                 Arc::new(archive::parse(&group[0].paths[0], false).unwrap_or_else(failure))
             });
         for f in group {
+            f.cached = f.cached && f.content.as_ref() == Some(&content);
             f.content = Some(content.clone())
         }
         Ok(())
     })?;
+    let mut changed = Vec::new();
     for f in groups.into_iter().flatten() {
         let content = f.content.unwrap();
         for path in f.paths {
@@ -277,23 +286,29 @@ pub fn scan(
             if let Content::Invalid(msg) | Content::Unreadable(msg) = content.as_ref() {
                 out.warn(format!("{}: {msg}", item.path.display()));
             }
+            if (!f.cached || item.stamp != f.stamp) && !matches!(*content, Content::Unreadable(_)) {
+                changed.push(out.items.len());
+            }
             out.items.push(item);
         }
     }
-    out.items
-        .sort_by(|a, b| (&a.roots[0], &a.path).cmp(&(&b.roots[0], &b.path)));
     let tx = db.0.unchecked_transaction()?;
     check()?;
+    for i in changed {
+        check()?;
+        db.save_content(&out.items[i])?;
+    }
     for a in &out.items {
         check()?;
         if !a.stamp.reliable() || matches!(*a.content, Content::Unreadable(_)) {
             continue;
         }
-        db.save(a)?;
         db.bind_roots(a, roots)?
     }
     check()?;
     tx.commit()?;
+    out.items
+        .sort_by(|a, b| (&a.roots[0], &a.path).cmp(&(&b.roots[0], &b.path)));
     Ok(out)
 }
 pub fn deepen(db: &Db, scan: &mut Scan, indices: &std::collections::HashSet<usize>) -> Result<()> {
