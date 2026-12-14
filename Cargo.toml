@@ -17,7 +17,6 @@ rayon = "1"
 rusqlite = { version = "0.44", features=["bundled"] }
 serde = {version="1",features=["derive","rc"]}
 serde_json = "1"
-tempfile = "3"
 toml_edit = "0.24"
 walkdir = "3"
 zip = {version="9.9",default-features=false,features=["deflate-flate2-zlib-rs"]}
@@ -31,3 +30,6 @@ windows-sys = {version="0.61",features=["Win32_Foundation","Win32_Storage_FileSy
 
 [profile.release]
 strip = true
+
+[dev-dependencies]
+tempfile = "3"

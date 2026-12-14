@@ -31,12 +31,7 @@ zipdupes.exe find A B --format json
 
 ## Change settings
 
-1. Run `zipdupes settings` to edit preferences without opening archives or the index. From the interactive list, press `p`.
-2. Press ↑ or ↓ to select a setting. Press ← or → to cycle through choices.
-3. For numbers and paths, press Enter to edit. Press Ctrl+U to clear the field. Press Enter again to accept the value or Esc to cancel the edit.
-4. In the menu, press `s` to save for the next run or Esc to discard your edits.
-
-To switch languages immediately, press `l` in the interactive list. zipdupes saves the new language unless it reports an error.
+Copy the recommended `zipdupes.toml` to the user settings directory if you do not already have one. Edit it as UTF-8. For Japanese, set `lang = "ja"` under `[display]`. Use `--lang en` for one run in English.
 
 See [Settings](cli.en.md#settings) for file locations and options. The [recommended configuration](../zipdupes.toml) includes comments for each setting.
 

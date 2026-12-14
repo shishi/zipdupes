@@ -18,14 +18,39 @@ fn run(dir: &Path, args: &[&str]) -> Output {
 }
 
 #[test]
-fn settings_has_its_own_entry_point() {
+fn settings_is_an_input_directory() {
     let dir = tempfile::tempdir().unwrap();
-    let out = run(dir.path(), &["settings", "--help"]);
-    assert!(out.status.success());
-    assert!(
-        String::from_utf8(out.stdout)
+    fs::create_dir(dir.path().join("settings")).unwrap();
+    let out = run(dir.path(), &["settings", "--no-db"]);
+    assert!(out.status.success(), "{out:?}");
+    assert!(!dir.path().join("zipdupes/zipdupes.toml").exists());
+}
+
+#[cfg(windows)]
+#[test]
+fn local_settings_beside_index_override_roaming() {
+    let dir = tempfile::tempdir().unwrap();
+    let roaming = dir.path().join("roaming");
+    configure(&roaming, "[display]\nlang='ja'");
+    let invoke = |args: &[&str]| {
+        common::zipdupes(dir.path())
+            .env("APPDATA", &roaming)
+            .args(args)
+            .output()
             .unwrap()
-            .contains("zipdupes settings")
+    };
+    assert!(
+        String::from_utf8(invoke(&["--help"]).stdout)
+            .unwrap()
+            .contains("表示言語")
+    );
+    assert!(invoke(&["."]).status.success());
+    assert!(dir.path().join("zipdupes/index.sqlite3").is_file());
+    configure(dir.path(), "[display]\nlang='en'");
+    assert!(
+        String::from_utf8(invoke(&["--help"]).stdout)
+            .unwrap()
+            .contains("Display language")
     );
 }
 

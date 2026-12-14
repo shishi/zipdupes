@@ -20,7 +20,7 @@ Candidate searches do not decompress entries. Full verification checks the size,
 
 ## Settings
 
-zipdupes loads [user preferences](cli.en.md#settings) before opening the database. The current directory cannot supply defaults for a search. This keeps an input folder from redirecting the index or changing which archive to keep. Saving preferences from the list leaves the current plan and selections intact.
+zipdupes loads [user preferences](cli.en.md#settings) before opening the database. The current directory cannot supply defaults for a search. This keeps an input folder from redirecting the index or changing which archive to keep.
 
 ## Index and history
 

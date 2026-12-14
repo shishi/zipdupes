@@ -5,6 +5,7 @@ pub fn zipdupes(dir: &Path) -> Command {
     command
         .current_dir(dir)
         .env("XDG_CONFIG_HOME", dir)
+        .env("LOCALAPPDATA", dir)
         .env("APPDATA", dir);
     command
 }

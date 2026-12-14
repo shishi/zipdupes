@@ -1,5 +1,5 @@
-# zipdupes の推奨設定です。`zipdupes settings` でも変更できます。
-# Recommended defaults. Run `zipdupes settings` to edit them.
+# zipdupes の推奨設定です。ユーザー設定フォルダーにコピーし、UTF-8 で編集してください。
+# Copy these recommended defaults to your user configuration directory and edit the file as UTF-8.
 # コマンドラインで指定した値は今回だけ優先します。
 # Command-line options override saved values for one run.
 

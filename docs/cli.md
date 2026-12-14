@@ -4,19 +4,17 @@
 
 ## 設定
 
-`zipdupes settings` または対話一覧の `p` で[設定画面](usage.md#設定を変更する)を開けます。保存した設定は次回起動から反映されます。
+[設定ファイルを編集する](usage.md#設定を変更する)と、次回起動から反映されます。zipdupes はこのファイルを読み取るだけです。
 
 設定ファイルに構文エラーや既知の項目の値に誤りがある場合は、ファイルを直接修正してください。別の DB で処理を始めないよう、修正するまでヘルプとバージョン表示以外の操作を停止します。
 
 設定が有効な場合は、コマンドラインで明示した値を優先します。指定がなければ保存した値を使い、保存した値もなければ下表の既定値を使います。保存した真偽値を今回だけ無効にするには、`--stats=false` のように等号で値を指定します。
 
-設定ファイルはユーザー設定ディレクトリの `zipdupes.toml` です。Windows では `%APPDATA%\zipdupes\zipdupes.toml` です。Linux では `~/.config/zipdupes/zipdupes.toml` です。`XDG_CONFIG_HOME` に絶対パスを指定した場合は `$XDG_CONFIG_HOME/zipdupes/zipdupes.toml` です。ファイルを直接編集する場合は UTF-8 で保存してください。
+設定ファイルはユーザー設定ディレクトリの `zipdupes.toml` です。Windows では `%LOCALAPPDATA%\zipdupes\zipdupes.toml` です。Linux では `~/.config/zipdupes/zipdupes.toml` です。`XDG_CONFIG_HOME` に絶対パスを指定した場合は `$XDG_CONFIG_HOME/zipdupes/zipdupes.toml` です。ファイルを直接編集する場合は UTF-8 で保存してください。
 
-`zipdupes.toml` がない場合だけ、旧 `zipdupes.ini` の `[display] lang` を引き継ぎます。旧ファイルは変更しません。
+Windows では既定の `index.sqlite3` と同じフォルダーの `zipdupes.toml` を優先します。なければ旧 `%APPDATA%\zipdupes\zipdupes.toml` を読みます。どちらもなければ `%APPDATA%\zipdupes\zipdupes.ini` の `[display]` から `lang` だけを引き継ぎます。Linux では TOML がなければ設定フォルダーの `zipdupes.ini` から同じ項目を引き継ぎます。
 
 推奨値のテンプレートは[リポジトリ直下の zipdupes.toml](../zipdupes.toml)です。必要な値をユーザー設定ファイルへコピーしてください。カレントディレクトリの `zipdupes.toml` は自動では読みません。パスには単一引用符を使えます。たとえば `path = 'C:\Data\zipdupes\index.sqlite3'` のように書きます。
-
-対話一覧で `l`（小文字のエル）を押すと、表示言語がその場で切り替わり、すぐに保存されます。保存に失敗しても現在の画面は切り替わります。一覧に表示されるエラーを確認してください。
 
 | 設定 | 意味と値 | 対応するオプション |
 |---|---|---|
@@ -103,7 +101,7 @@ zipdupes find A B --modify-from A --action delete --dry-run --format csv > zipdu
 
 矢印と PageUp・PageDown で移動します。閉じた見出しにも移動できます。角括弧の左右のキーで横にスクロールします。Tab でグループを開閉し、s で並べ替えます。/ で検索し、n と N で次と前の一致に移動します。Space は個別選択、a は安全な候補の一括切り替えです。初期状態では安全な候補を選択済みです。
 
-設定画面は `p` で開きます。d で削除、h でリンク、v で隔離を選びます。切り替えても当初の計画にない候補は追加しません。Enter で確認してから y または Enter で決定します。Esc で戻り、一覧の q で中止します。部分重複には固有ファイルの一覧を確認後、書庫ごとに DELETE と入力します。
+d で削除、h でリンク、v で隔離を選びます。切り替えても当初の計画にない候補は追加しません。Enter で確認してから y または Enter で決定します。Esc で戻り、一覧の q で中止します。部分重複には固有ファイルの一覧を確認後、書庫ごとに DELETE と入力します。
 
 ## 保存した計画を表示する
 

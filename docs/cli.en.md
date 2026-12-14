@@ -6,17 +6,15 @@
 
 If the file has a syntax error or an invalid value for a known setting, edit the file directly. To avoid using the wrong database, zipdupes allows only help and version requests until you fix the error.
 
-Run `zipdupes settings` or press `p` in the interactive list to [edit preferences](usage.en.md#change-settings). Changes take effect on the next run.
+Edit [your settings file](usage.en.md#change-settings) to change the defaults for future runs. zipdupes only reads this file.
 
 Command-line options override saved settings, which override the defaults below. To turn off a saved flag for one run, use the equals sign, as in `--stats=false`.
 
-The settings file is `zipdupes.toml` in the user settings directory. On Windows, the path is `%APPDATA%\zipdupes\zipdupes.toml`. On Linux, the path is `~/.config/zipdupes/zipdupes.toml`. If `XDG_CONFIG_HOME` is an absolute path, zipdupes uses `$XDG_CONFIG_HOME/zipdupes/zipdupes.toml` instead. Save the file as UTF-8 if you edit it directly.
+The settings file is `zipdupes.toml` in the user settings directory. On Windows, the path is `%LOCALAPPDATA%\zipdupes\zipdupes.toml`. On Linux, the path is `~/.config/zipdupes/zipdupes.toml`. If `XDG_CONFIG_HOME` is an absolute path, zipdupes uses `$XDG_CONFIG_HOME/zipdupes/zipdupes.toml` instead. Save the file as UTF-8 if you edit it directly.
 
-If `zipdupes.toml` does not exist, zipdupes inherits only `[display] lang` from the old `zipdupes.ini` file. The old file remains unchanged.
+On Windows, zipdupes looks for `zipdupes.toml` next to the default `index.sqlite3`. If absent, it reads the old `%APPDATA%\zipdupes\zipdupes.toml`. If neither exists, it reads only `lang` from `[display]` in `%APPDATA%\zipdupes\zipdupes.ini`. On Linux, if the TOML file is absent, it reads the same key from `zipdupes.ini` in the configuration directory.
 
 The recommended template is [zipdupes.toml in the repository root](../zipdupes.toml). Copy the values you need into your settings file. zipdupes does not read a `zipdupes.toml` file from the current directory automatically. Use single quotes for paths. For example, write `path = 'C:\Data\zipdupes\index.sqlite3'`.
-
-Press `l` (lowercase L) in the interactive list to switch the display language and save it immediately. If saving fails, the current screen still switches. Check the error shown in the list.
 
 | Setting | Meaning and values | Corresponding option |
 |---|---|---|
@@ -105,7 +103,7 @@ The header appears even when there are no results. The `results` count in `--sta
 
 Use the arrow keys, `PageUp`, and `PageDown` to navigate, including to collapsed group headings. Scroll horizontally with `[` and `]`. Press `Tab` to expand or collapse a group and `s` to sort. Press `/` to search, `n` for the next match, and `N` for the previous match. All safe candidates start selected. Press `Space` to toggle one selection or `a` to toggle all safe candidates.
 
-Press `p` to open the settings screen. Press `d` to delete, `h` to create hard links, or `v` to quarantine. Switching actions never adds candidates outside the original plan. Press `Enter` to review the changes, then `y` or `Enter` to confirm. Press `Esc` to go back or `q` in the list to cancel. For partial matches, review the list of unique files and type `DELETE` for each archive.
+Press `d` to delete, `h` to create hard links, or `v` to quarantine. Switching actions never adds candidates outside the original plan. Press `Enter` to review the changes, then `y` or `Enter` to confirm. Press `Esc` to go back or `q` in the list to cancel. For partial matches, review the list of unique files and type `DELETE` for each archive.
 
 ## View a saved plan
 

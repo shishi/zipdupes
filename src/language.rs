@@ -1,6 +1,5 @@
-use crate::preferences::{Key, Preferences};
 use clap::ValueEnum;
-use std::{ffi::OsString, io, sync::RwLock};
+use std::{ffi::OsString, sync::OnceLock};
 
 #[derive(Clone, Copy, Debug, Default, ValueEnum)]
 pub enum Lang {
@@ -9,10 +8,10 @@ pub enum Lang {
     Ja,
 }
 
-static LANGUAGE: RwLock<Lang> = RwLock::new(Lang::En);
+static LANGUAGE: OnceLock<Lang> = OnceLock::new();
 
 pub fn initialize(lang: Lang) {
-    *LANGUAGE.write().unwrap() = lang;
+    let _ = LANGUAGE.set(lang);
 }
 
 pub fn from_args(args: &[OsString]) -> Option<Lang> {
@@ -38,22 +37,7 @@ pub fn from_args(args: &[OsString]) -> Option<Lang> {
 }
 
 pub fn current() -> Lang {
-    *LANGUAGE.read().unwrap()
-}
-
-pub fn switch_and_save() -> io::Result<()> {
-    let code = {
-        let mut current = LANGUAGE.write().unwrap();
-        let (next, code) = match *current {
-            Lang::En => (Lang::Ja, "ja"),
-            Lang::Ja => (Lang::En, "en"),
-        };
-        *current = next;
-        code
-    };
-    let mut prefs = Preferences::load().map_err(io::Error::other)?;
-    prefs.set(Key::Lang, code).map_err(io::Error::other)?;
-    prefs.save().map_err(io::Error::other)
+    LANGUAGE.get().copied().unwrap_or_default()
 }
 
 pub fn tr<T>(en: T, ja: T) -> T {

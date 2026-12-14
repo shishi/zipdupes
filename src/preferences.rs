@@ -1,12 +1,11 @@
 use crate::language::{tr, trf};
 use anyhow::{Context, Result, ensure};
 use std::{
-    fs,
-    io::{self, Write},
+    fs, io,
     path::{Path, PathBuf},
     sync::LazyLock,
 };
-use toml_edit::{DocumentMut, Item, Table, Value};
+use toml_edit::{DocumentMut, Item};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, clap::ValueEnum)]
 pub enum Sort {
@@ -36,7 +35,7 @@ pub enum Key {
 
 use Key::*;
 
-pub const KEYS: [Key; 15] = [
+const KEYS: [Key; 15] = [
     Lang,
     Sort,
     Stats,
@@ -83,7 +82,7 @@ impl Key {
         }
     }
 
-    pub fn choices(self) -> &'static [&'static str] {
+    fn choices(self) -> &'static [&'static str] {
         match self {
             Lang => &["en", "ja"],
             Sort => &["path", "size", "kind"],
@@ -94,18 +93,6 @@ impl Key {
             }
             DbPath | Threads | MinCommon | MinOverlap | MinJaccard | QuarantineDir => &[],
         }
-    }
-
-    fn parse(self, text: &str) -> Result<Value> {
-        Ok(match self {
-            Threads if text == "auto" => Value::from(text),
-            Threads | MinCommon => Value::from(text.parse::<i64>()?),
-            MinOverlap | MinJaccard => Value::from(text.parse::<f64>()?),
-            Stats | Extensionless | IncludeHardlinks | NoPartial | UnionCoverage => {
-                Value::from(text.parse::<bool>()?)
-            }
-            _ => Value::from(text),
-        })
     }
 
     fn check(self, item: &Item) -> Result<()> {
@@ -145,26 +132,22 @@ static DEFAULTS: LazyLock<DocumentMut> = LazyLock::new(|| {
         .expect("invalid bundled zipdupes.toml")
 });
 
-#[derive(Clone)]
 pub struct Preferences {
     document: DocumentMut,
-    original: Option<String>,
 }
 
 impl Default for Preferences {
     fn default() -> Self {
         Self {
             document: DEFAULTS.clone(),
-            original: None,
         }
     }
 }
 
 impl Preferences {
     pub fn load() -> Result<Self> {
-        let path = config_path();
-        let original = path.as_deref().map(read_file).transpose()?.flatten();
-        let document = match original.as_deref() {
+        let (source, legacy) = config_source()?;
+        let mut document = match source.as_deref() {
             Some(source) => source.parse::<DocumentMut>().context(tr(
                 "Cannot parse zipdupes.toml",
                 "zipdupes.toml を解析できません",
@@ -186,15 +169,14 @@ impl Preferences {
                 }
             }
         }
-        let mut prefs = Self { document, original };
-        if prefs.original.is_none()
-            && let Some(path) = path
+        if source.is_none()
+            && let Some(path) = legacy
             && let Ok(Some(ini)) = read_file(&path.with_extension("ini"))
             && let Some(code) = legacy_language(&ini)
         {
-            prefs.set(Lang, code)?;
+            document["display"]["lang"] = toml_edit::value(code);
         }
-        Ok(prefs)
+        Ok(Self { document })
     }
 
     pub fn get(&self, key: Key) -> String {
@@ -213,18 +195,6 @@ impl Preferences {
         } else {
             item.as_bool().unwrap().to_string()
         }
-    }
-
-    pub fn set(&mut self, key: Key, text: &str) -> Result<()> {
-        let (section, name) = key.location();
-        let mut item = Item::Value(key.parse(text)?);
-        key.check(&item)?;
-        let table = self.document[section].or_insert(Item::Table(Table::new()));
-        if let Some(old) = table.get(name).and_then(Item::as_value) {
-            *item.as_value_mut().unwrap().decor_mut() = old.decor().clone();
-        }
-        table[name] = item;
-        Ok(())
     }
 
     pub fn apply_to(&self, command: clap::Command) -> clap::Command {
@@ -246,67 +216,31 @@ impl Preferences {
             })
             .mut_subcommands(|sub| self.apply_to(sub))
     }
-
-    pub fn save(&self) -> Result<()> {
-        let path = config_path().context(tr(
-            "The user config directory is unavailable",
-            "ユーザー設定フォルダーが見つかりません",
-        ))?;
-        let dir = path.parent().unwrap();
-        fs::create_dir_all(dir)?;
-        let mut temp = tempfile::NamedTempFile::new_in(dir)?;
-        let mut text = self.document.to_string();
-        if let Some(original) = &self.original {
-            if original.starts_with('\u{feff}') {
-                text.insert(0, '\u{feff}');
-            }
-            if original.contains("\r\n") {
-                text = text.replace("\r\n", "\n").replace('\n', "\r\n");
-            }
-        }
-        temp.write_all(text.as_bytes())?;
-        temp.as_file().sync_all()?;
-        let lock = fs::File::options()
-            .read(true)
-            .write(true)
-            .create(true)
-            .truncate(false)
-            .open(path.with_extension("toml.lock"))?;
-        lock.try_lock().context(tr(
-            "Settings are being saved by another process",
-            "別のプロセスが設定を保存中です",
-        ))?;
-        ensure!(
-            !fs::symlink_metadata(&path).is_ok_and(|meta| meta.is_symlink()),
-            tr(
-                "zipdupes.toml is a symbolic link",
-                "zipdupes.toml はシンボリックリンクです",
-            )
-        );
-        ensure!(
-            read_file(&path)? == self.original,
-            tr(
-                "zipdupes.toml changed. Reopen settings before saving.",
-                "zipdupes.toml が変更されました。設定画面を開き直してください",
-            )
-        );
-        temp.persist(path)?;
-        Ok(())
-    }
 }
 
-fn config_path() -> Option<PathBuf> {
-    let absolute = |name| {
-        std::env::var_os(name)
-            .map(PathBuf::from)
-            .filter(|p| p.is_absolute())
-    };
+fn absolute(name: &str) -> Option<PathBuf> {
+    std::env::var_os(name)
+        .map(PathBuf::from)
+        .filter(|p| p.is_absolute())
+}
+
+pub fn local_app_data() -> Option<PathBuf> {
+    absolute("LOCALAPPDATA")
+}
+
+fn config_source() -> Result<(Option<String>, Option<PathBuf>)> {
     let base = if cfg!(windows) {
+        if let Some(local) = local_app_data()
+            && let Some(text) = read_file(&local.join("zipdupes/zipdupes.toml"))?
+        {
+            return Ok((Some(text), None));
+        }
         absolute("APPDATA")
     } else {
         absolute("XDG_CONFIG_HOME").or_else(|| absolute("HOME").map(|home| home.join(".config")))
-    }?;
-    Some(base.join("zipdupes").join("zipdupes.toml"))
+    };
+    let path = base.map(|p| p.join("zipdupes/zipdupes.toml"));
+    Ok((path.as_deref().map(read_file).transpose()?.flatten(), path))
 }
 
 fn read_file(path: &Path) -> Result<Option<String>> {

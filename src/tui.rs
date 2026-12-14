@@ -1,7 +1,7 @@
-use crate::language::{self, tr, trf};
+use crate::language::{tr, trf};
 use crate::model::*;
 use crate::preferences::Sort;
-use anyhow::{Result, ensure};
+use anyhow::Result;
 use crossterm::{
     cursor,
     event::{self, Event, KeyCode, KeyEventKind, KeyModifiers},
@@ -10,11 +10,8 @@ use crossterm::{
 };
 use std::{
     collections::{HashMap, HashSet},
-    io::{self, IsTerminal, Write},
+    io::{self, Write},
 };
-
-#[path = "settings_menu.rs"]
-mod settings_menu;
 
 impl Sort {
     fn next(self) -> Self {
@@ -59,7 +56,6 @@ struct State<'a> {
     modifiable: &'a [bool],
     action: &'a mut Action,
     allow_equivalent_hardlinks: bool,
-    notice: Option<String>,
     rows: Vec<Row>,
     groups: Vec<Group>,
     selected: HashSet<usize>,
@@ -364,7 +360,6 @@ impl<'a> State<'a> {
             modifiable,
             action,
             allow_equivalent_hardlinks: allow,
-            notice: None,
             rows,
             groups: Vec::new(),
             selected: HashSet::new(),
@@ -669,14 +664,6 @@ impl<'a> State<'a> {
                 "Keys  [ ] Scroll sideways  ↑↓ Scroll vertically",
                 "キー一覧  [ ] 横移動  ↑↓ 縦移動",
             ),
-            tr(
-                "l  Switch to Japanese and save for future runs",
-                "l: 英語に切り替え、次回起動時の設定として保存",
-            ),
-            tr(
-                "p  Edit settings for future runs",
-                "p: 次回起動時の設定を編集",
-            ),
             tr("↑/↓ or j/k  Move", "↑/↓・j/k: 移動"),
             tr(
                 "Space  Toggle selection for eligible targets",
@@ -797,13 +784,8 @@ impl<'a> State<'a> {
         );
         let hints = if self.searching {
             instructions.to_string()
-        } else if let Some(notice) = &self.notice {
-            notice.clone()
         } else {
-            let keys = tr(
-                "p Settings  l 日本語 (save)  ? Help",
-                "p: 設定  l English (保存)  ? キー",
-            );
+            let keys = tr("? Help", "?: キー");
             format!("{keys}  {instructions}")
         };
         let mut lines = vec![
@@ -1015,32 +997,6 @@ impl<'a> State<'a> {
     }
 }
 
-fn settings_saved() -> &'static str {
-    tr(
-        "Settings saved. Changes apply on the next run.",
-        "設定を保存しました。次回起動から適用します。",
-    )
-}
-
-pub fn settings() -> Result<()> {
-    let mut out = io::stderr();
-    ensure!(
-        io::stdin().is_terminal() && out.is_terminal(),
-        tr(
-            "Settings require a terminal",
-            "設定の対話編集には端末が必要です"
-        )
-    );
-    let saved = {
-        let _guard = Guard::new(&mut out)?;
-        settings_menu::edit(&mut out)?
-    };
-    if matches!(saved, settings_menu::Outcome::Saved) {
-        writeln!(out, "{}", settings_saved())?;
-    }
-    Ok(())
-}
-
 pub fn select(
     items: &[Archive],
     safe: &[Choice],
@@ -1063,32 +1019,6 @@ pub fn select(
         }
         if key.modifiers.contains(KeyModifiers::CONTROL) && key.code == KeyCode::Char('c') {
             return Ok(Vec::new());
-        }
-        state.notice = None;
-        if !state.searching
-            && !state.confirm
-            && !state.help
-            && key.kind == KeyEventKind::Press
-            && key.code == KeyCode::Char('p')
-            && !key
-                .modifiers
-                .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT)
-        {
-            match settings_menu::edit(&mut out) {
-                Ok(settings_menu::Outcome::Saved) => {
-                    state.notice = Some(settings_saved().to_string())
-                }
-                Ok(settings_menu::Outcome::Back) => {}
-                Ok(settings_menu::Outcome::Cancel) => return Ok(Vec::new()),
-                Err(error) => {
-                    let error = clean(&format!("{error:#}"));
-                    state.notice = Some(trf!(
-                        "Could not open settings. {error}",
-                        "設定を開けませんでした。{error}"
-                    ));
-                }
-            }
-            continue;
         }
         if !state.searching {
             let step = (term_size().0 / 4).max(1);
@@ -1157,19 +1087,6 @@ pub fn select(
             KeyCode::Esc | KeyCode::Char('q') => return Ok(Vec::new()),
             KeyCode::Char('/') => state.searching = true,
             KeyCode::Char('?') => state.help = true,
-            KeyCode::Char('l')
-                if !key
-                    .modifiers
-                    .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT) =>
-            {
-                state.notice = language::switch_and_save().err().map(|error| {
-                    let error = clean(&error.to_string());
-                    trf!(
-                        "Could not save the display language to zipdupes.toml. {error}",
-                        "表示言語を zipdupes.toml に保存できませんでした。{error}"
-                    )
-                });
-            }
             KeyCode::Down | KeyCode::Char('j') => state.move_by(1),
             KeyCode::Up | KeyCode::Char('k') => state.move_by(-1),
             KeyCode::PageDown => {

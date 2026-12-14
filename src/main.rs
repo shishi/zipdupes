@@ -74,8 +74,6 @@ enum Command {
         "重複・包含候補を表示し、指定時のみ変更します"
     ))]
     Find(Box<Find>),
-    #[command(about = tr("Edit saved preferences", "設定を編集します"))]
-    Settings,
     #[command(about = tr("Add archives to the index", "書庫を索引に登録します"))]
     Scan(Input),
     #[command(about = tr("Check archives against the saved baseline", "保存した基準と照合します"))]
@@ -231,7 +229,7 @@ fn database(cli: &Cli) -> Result<(Db, Option<fs::File>)> {
         std::path::absolute(p)?
     } else {
         let base = if cfg!(windows) {
-            std::env::var_os("LOCALAPPDATA").map(PathBuf::from)
+            preferences::local_app_data()
         } else {
             std::env::var_os("XDG_DATA_HOME")
                 .map(PathBuf::from)
@@ -364,9 +362,6 @@ fn run() -> Result<()> {
     let mut matches = prefs.apply_to(Cli::command()).get_matches_from(args);
     loaded?;
     let cli = Cli::from_arg_matches_mut(&mut matches)?;
-    if matches!(cli.cmd, Command::Settings) {
-        return tui::settings();
-    }
     ctrlc::set_handler(|| CANCEL.store(true, Ordering::Relaxed))?;
     if let Command::Show { format } = cli.cmd {
         let (db, _lock) = database(&cli)?;
@@ -416,7 +411,7 @@ fn run() -> Result<()> {
             }
             return Ok(());
         }
-        Command::Show { .. } | Command::Settings => unreachable!(),
+        Command::Show { .. } => unreachable!(),
         Command::Apply { csv, dry_run } => {
             return Plan::apply(&db, csv.as_deref(), *dry_run);
         }
