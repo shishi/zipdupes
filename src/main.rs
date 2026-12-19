@@ -404,19 +404,15 @@ fn run() -> Result<()> {
     }
     let (db, _lock) = database(&cli)?;
     history::init(&db)?;
-    if matches!(&cli.cmd, Command::Find(f) if f.needs_plan()) {
-        Plan::clear(&db)?;
-    }
-    if let Command::Find(f) = &cli.cmd
-        && f.action == Some(Action::Hardlink)
-    {
-        f.check_hardlink_scope()?;
-    }
-    if let Command::Find(f) = &cli.cmd
-        && f.format == Format::Csv
-    {
+    if let Command::Find(f) = &cli.cmd {
+        if f.needs_plan() {
+            Plan::clear(&db)?;
+        }
+        if f.action == Some(Action::Hardlink) {
+            f.check_hardlink_scope()?;
+        }
         ensure!(
-            !f.interactive && (!f.auto || f.dry_run),
+            f.format != Format::Csv || (!f.interactive && (!f.auto || f.dry_run)),
             tr(
                 "CSV output is unavailable for interactive operations and automatic changes. Use --dry-run to preview a plan.",
                 "--format csv は対話操作や自動変更には使えません。予行には --dry-run を指定してください"
@@ -803,12 +799,7 @@ fn find(
     if change {
         let mut choices = planner.finish();
         if f.filters.cross_only {
-            choices.retain(|c| {
-                items[c.target]
-                    .roots
-                    .iter()
-                    .any(|r| items[c.keepers[0]].roots.iter().any(|k| r != k))
-            });
+            choices.retain(|c| compare::cross_ok(items, c.target, c.keepers[0]));
         }
         if f.interactive {
             manual.sort_by_key(|c| c.kind != Kind::UnionSubset);

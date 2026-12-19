@@ -373,7 +373,6 @@ pub fn scan(
         out.items.push(item);
     }
     let tx = db.0.unchecked_transaction()?;
-    check()?;
     for i in changed {
         check()?;
         db.save_content(&out.items[i])?;

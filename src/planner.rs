@@ -1,5 +1,6 @@
 use crate::model::*;
 use std::cmp::Ordering;
+
 fn root_min(item: &Archive) -> usize {
     item.roots.iter().min().copied().unwrap_or(usize::MAX)
 }
@@ -8,20 +9,17 @@ fn keeper_cmp(items: &[Archive], modifiable: &[bool], keep: Keep, a: usize, b: u
     if a == b {
         return Ordering::Equal;
     }
-    let pa = !modifiable.get(a).copied().unwrap_or(false);
-    let pb = !modifiable.get(b).copied().unwrap_or(false);
-    match pb.cmp(&pa) {
-        Ordering::Equal => {}
-        ord => return ord,
-    }
-    let ord = match keep {
+    let by_policy = match keep {
         Keep::First => Ordering::Equal,
         Keep::Smallest => items[a].stamp.size.cmp(&items[b].stamp.size),
         Keep::Largest => items[b].stamp.size.cmp(&items[a].stamp.size),
         Keep::Oldest => items[a].stamp.modified.cmp(&items[b].stamp.modified),
         Keep::Newest => items[b].stamp.modified.cmp(&items[a].stamp.modified),
     };
-    ord.then_with(|| root_min(&items[a]).cmp(&root_min(&items[b])))
+    modifiable[a]
+        .cmp(&modifiable[b])
+        .then(by_policy)
+        .then_with(|| root_min(&items[a]).cmp(&root_min(&items[b])))
         .then_with(|| items[a].path.cmp(&items[b].path))
         .then_with(|| a.cmp(&b))
 }

@@ -93,31 +93,18 @@ impl Drop for Guard {
     }
 }
 
-fn is_modifiable(items: usize, modifiable: &[bool], idx: usize) -> bool {
-    if modifiable.is_empty() {
-        idx < items
-    } else {
-        modifiable.get(idx).copied().unwrap_or(false)
-    }
-}
-
 fn eligible(items: &[Archive], modifiable: &[bool], row: &Row, action: Action) -> bool {
-    let Some(target) = items.get(row.target) else {
-        return false;
-    };
-    if !is_modifiable(items.len(), modifiable, row.target) {
+    if !modifiable[row.target] {
         return false;
     }
     if row.manual {
         return action == Action::Delete && matches!(row.kind, Kind::Partial | Kind::UnionSubset);
     }
     if action == Action::Hardlink {
-        let [keeper] = row.keepers.as_slice() else {
+        let [keeper] = row.keepers[..] else {
             return false;
         };
-        let Some(keeper) = items.get(*keeper) else {
-            return false;
-        };
+        let (target, keeper) = (&items[row.target], &items[keeper]);
         if !same_parent(&target.path, &keeper.path) {
             return false;
         }
@@ -142,7 +129,7 @@ fn ineligible_reason(
     row: &Row,
     action: Action,
 ) -> &'static str {
-    if items.get(row.target).is_some() && !is_modifiable(items.len(), modifiable, row.target) {
+    if !modifiable[row.target] {
         return tr("Protected", "保護");
     }
     if row.manual && action != Action::Delete {
@@ -166,26 +153,24 @@ fn ineligible_reason(
 fn estimate(items: &[Archive], selected: &HashSet<usize>) -> (u64, u64) {
     let mut groups: HashMap<String, (u64, u64, u64, u64)> = HashMap::new();
     for &idx in selected {
-        let Some(item) = items.get(idx) else {
-            continue;
-        };
+        let item = &items[idx];
         let key = if item.stamp.id.is_empty() {
             format!("path:{idx}")
         } else {
             format!("id:{}", item.stamp.id)
         };
         let entry = groups.entry(key).or_insert((0, 0, 0, 1));
-        entry.0 = entry.0.saturating_add(1);
+        entry.0 += 1;
         entry.1 = entry.1.max(item.stamp.size);
         entry.2 = entry.2.max(item.stamp.allocated);
-        entry.3 = entry.3.max(item.stamp.links.max(1));
+        entry.3 = entry.3.max(item.stamp.links);
     }
     let mut logical = 0u64;
     let mut physical = 0u64;
     for (count, size, allocated, links) in groups.values() {
         if count >= links {
-            logical = logical.saturating_add(*size);
-            physical = physical.saturating_add(*allocated);
+            logical += size;
+            physical += allocated;
         }
     }
     (logical, physical)
@@ -210,23 +195,19 @@ fn clean(s: &str) -> String {
 }
 
 fn path_of(items: &[Archive], idx: usize) -> String {
-    items
-        .get(idx)
-        .map(|a| clean(&a.path.display().to_string()))
-        .unwrap_or_else(|| format!("?{idx}"))
+    clean(&items[idx].path.display().to_string())
 }
 
 fn base_of(items: &[Archive], idx: usize) -> String {
-    items
-        .get(idx)
-        .and_then(|a| a.path.file_name())
+    items[idx]
+        .path
+        .file_name()
         .map(|s| clean(&s.to_string_lossy()))
         .unwrap_or_else(|| path_of(items, idx))
 }
 
 fn keeper_label(items: &[Archive], keepers: &[usize]) -> String {
     match keepers.len() {
-        0 => tr("None", "なし").to_string(),
         1 => path_of(items, keepers[0]),
         n => trf!(
             "{} and {} more",
@@ -237,8 +218,8 @@ fn keeper_label(items: &[Archive], keepers: &[usize]) -> String {
     }
 }
 
-fn row_key(row: &Row) -> String {
-    row.keepers
+fn keepers_key(keepers: &[usize]) -> String {
+    keepers
         .iter()
         .map(usize::to_string)
         .collect::<Vec<_>>()
@@ -335,19 +316,11 @@ impl<'a> State<'a> {
         let mut seen = HashSet::new();
         for (choices, manual_flag) in [(safe, false), (manual, true)] {
             for choice in choices {
-                if choice.target >= items.len() {
-                    continue;
-                }
                 let key = format!(
                     "{}:{:?}:{}",
                     choice.target,
                     choice.kind,
-                    choice
-                        .keepers
-                        .iter()
-                        .map(usize::to_string)
-                        .collect::<Vec<_>>()
-                        .join(",")
+                    keepers_key(&choice.keepers)
                 );
                 if seen.insert(key) {
                     rows.push(Row {
@@ -416,7 +389,7 @@ impl<'a> State<'a> {
         let mut groups: Vec<Group> = Vec::new();
         let mut index: HashMap<String, usize> = HashMap::new();
         for (idx, row) in self.rows.iter().enumerate() {
-            let key = row_key(row);
+            let key = keepers_key(&row.keepers);
             let gi = *index.entry(key.clone()).or_insert_with(|| {
                 groups.push(Group {
                     key: key.clone(),
@@ -427,7 +400,6 @@ impl<'a> State<'a> {
             });
             groups[gi].rows.push(idx);
         }
-        let items = self.items;
         if self.sort == Sort::Size {
             groups.sort_by_key(|group| {
                 std::cmp::Reverse(
@@ -439,18 +411,7 @@ impl<'a> State<'a> {
                 )
             });
         } else {
-            groups.sort_by(|a, b| {
-                a.keepers
-                    .first()
-                    .map(|&k| path_of(items, k))
-                    .unwrap_or_default()
-                    .cmp(
-                        &b.keepers
-                            .first()
-                            .map(|&k| path_of(items, k))
-                            .unwrap_or_default(),
-                    )
-            });
+            groups.sort_by_cached_key(|group| path_of(items, group.keepers[0]));
         }
         self.groups = groups;
         if let Some(current) = current
@@ -524,7 +485,9 @@ impl<'a> State<'a> {
     }
 
     fn current_group_key(&self) -> Option<String> {
-        self.rows.get(self.cursor).map(row_key)
+        self.rows
+            .get(self.cursor)
+            .map(|row| keepers_key(&row.keepers))
     }
 
     fn set_fold(&mut self, folded: Option<bool>) {
@@ -559,7 +522,7 @@ impl<'a> State<'a> {
         let Some(row) = self.rows.get(self.cursor).cloned() else {
             return;
         };
-        if self.folded.contains(&row_key(&row)) {
+        if self.folded.contains(&keepers_key(&row.keepers)) {
             self.set_fold(Some(false));
             return;
         }
@@ -639,7 +602,7 @@ impl<'a> State<'a> {
             };
             let row = self.rows[ordered[idx]].clone();
             if self.matches_query(&row, &query_lower) {
-                self.folded.remove(&row_key(&row));
+                self.folded.remove(&keepers_key(&row.keepers));
                 self.cursor = ordered[idx];
                 return;
             }
@@ -775,8 +738,7 @@ impl<'a> State<'a> {
             .count()
     }
 
-    fn main_lines(&mut self, width: usize, height: usize) -> Vec<String> {
-        let _ = width;
+    fn main_lines(&mut self, height: usize) -> Vec<String> {
         let targets = self.selected_targets();
         let (logical, physical) = if *self.action == Action::Quarantine {
             (0, 0)
@@ -839,8 +801,7 @@ impl<'a> State<'a> {
             while lines.len() < 3 + body_len {
                 let visible_idx = self.scroll + (lines.len() - 3);
                 let Some(line) = visible.get(visible_idx) else {
-                    lines.push(String::new());
-                    continue;
+                    break;
                 };
                 lines.push(match *line {
                     Line::Header(gi) => {
@@ -854,10 +815,7 @@ impl<'a> State<'a> {
                         } else {
                             "▼"
                         };
-                        let protected = group
-                            .keepers
-                            .iter()
-                            .any(|&k| !is_modifiable(self.items.len(), self.modifiable, k));
+                        let protected = group.keepers.iter().any(|&k| !self.modifiable[k]);
                         let selected_in_group = group
                             .rows
                             .iter()
@@ -885,8 +843,7 @@ impl<'a> State<'a> {
                         let row = &self.rows[ri];
                         let target = &self.items[row.target];
                         let mark = if ri == self.cursor { ">" } else { " " };
-                        let check = if !is_modifiable(self.items.len(), self.modifiable, row.target)
-                        {
+                        let check = if !self.modifiable[row.target] {
                             tr("[Protected]", "[保護]")
                         } else if self.selected.contains(&row.target) {
                             "[x]"
@@ -902,35 +859,17 @@ impl<'a> State<'a> {
                             ineligible_reason(self.items, self.modifiable, row, *self.action);
                         let (en, ja) = kind_labels(row.kind);
                         let kind = tr(en, ja);
-                        let keeper = row
-                            .keepers
-                            .first()
-                            .map(|&k| base_of(self.items, k))
-                            .unwrap_or_else(|| tr("None", "なし").to_string());
-                        if reason.is_empty() {
-                            format!(
-                                "{} {} {} {} {} ({}) -> {}",
-                                mark,
-                                check,
-                                source,
-                                kind,
-                                clean(&target.path.display().to_string()),
-                                fmt_size(target.stamp.size),
-                                keeper
-                            )
+                        let keeper = base_of(self.items, row.keepers[0]);
+                        let note = if reason.is_empty() {
+                            String::new()
                         } else {
-                            format!(
-                                "{} {} {} {} {} ({}) -> {} [{}]",
-                                mark,
-                                check,
-                                source,
-                                kind,
-                                clean(&target.path.display().to_string()),
-                                fmt_size(target.stamp.size),
-                                keeper,
-                                reason
-                            )
-                        }
+                            format!(" [{reason}]")
+                        };
+                        format!(
+                            "{mark} {check} {source} {kind} {} ({}) -> {keeper}{note}",
+                            path_of(self.items, row.target),
+                            fmt_size(target.stamp.size)
+                        )
                     }
                 });
             }
@@ -971,7 +910,7 @@ impl<'a> State<'a> {
         } else if self.help {
             self.help_lines()
         } else {
-            self.main_lines(width, height)
+            self.main_lines(height)
         };
         if self.help || self.confirm {
             self.detail_scroll = self.detail_scroll.min(lines.len().saturating_sub(height))
@@ -1207,7 +1146,7 @@ mod tests {
                 Sort::Path,
             );
             assert_eq!(state.selected.contains(&1), allow);
-            assert!(state.main_lines(100, 24).last().unwrap().contains(hint));
+            assert!(state.main_lines(24).last().unwrap().contains(hint));
         }
     }
 

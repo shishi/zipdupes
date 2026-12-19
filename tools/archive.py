@@ -32,18 +32,15 @@ def archive(source, dest):
     with zipfile.ZipFile(dest, "w", zipfile.ZIP_DEFLATED) as package:
         for file in files:
             arcname = file.relative_to(source).as_posix()
-            if arcname == "SHA256SUMS":
-                data = (source / arcname).read_bytes()
-            else:
-                data = file.read_bytes()
-                if hashlib.sha256(data).hexdigest() != listed[arcname]:
-                    raise SystemExit(f"SHA-256 mismatch in {source}")
+            data = file.read_bytes()
+            if arcname != "SHA256SUMS" and hashlib.sha256(data).hexdigest() != listed[arcname]:
+                raise SystemExit(f"SHA-256 mismatch in {source}")
             info = zipfile.ZipInfo.from_file(file, arcname)
             info.compress_type = zipfile.ZIP_DEFLATED
             if arcname == executable:
                 info.create_system = 3
                 info.external_attr = 0o100755 << 16
-            package.writestr(info, data, compress_type=zipfile.ZIP_DEFLATED)
+            package.writestr(info, data)
 
 
 def main(artifacts, out):

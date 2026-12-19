@@ -243,7 +243,7 @@ fn checked_meta(path: &Path) -> Result<std::fs::Metadata> {
             path.display()
         )
     })?;
-    if is_link(&meta) || meta.file_attributes() & REPARSE_POINT != 0 {
+    if is_link(&meta) {
         bail!(trf!(
             "Links are unsupported: {}",
             "リンクは指定できません: {}",
@@ -561,14 +561,12 @@ pub fn volume_prefix(_: &Path) -> Result<String> {
 }
 
 #[cfg(not(any(target_os = "linux", windows)))]
-pub fn stamp(path: &Path) -> Result<Stamp> {
-    let _ = path;
+pub fn stamp(_: &Path) -> Result<Stamp> {
     bail!(tr("Unsupported operating system", "未対応の OS です"))
 }
 
 #[cfg(not(any(target_os = "linux", windows)))]
-pub fn compatible(a: &Path, b: &Path) -> Result<()> {
-    let _ = (a, b);
+pub fn compatible(_: &Path, _: &Path) -> Result<()> {
     bail!(tr("Unsupported operating system", "未対応の OS です"))
 }
 

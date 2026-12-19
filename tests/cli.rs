@@ -78,11 +78,7 @@ fn deepen_warning_matches_stats_and_scan_state() {
         let err = String::from_utf8_lossy(&out.stderr);
         assert!(out.status.success(), "{err}");
         let warnings = err.lines().filter(|l| l.starts_with("Warning:")).count();
-        let stats = err
-            .lines()
-            .find_map(|l| l.strip_prefix("STATS "))
-            .expect("STATS");
-        let stats: serde_json::Value = serde_json::from_str(stats).unwrap();
+        let stats = stats(&err);
         let conn = rusqlite::Connection::open(dir.join("state.db")).unwrap();
         let state: String = conn
             .query_row(
@@ -491,8 +487,7 @@ fn modify_from_skips_protected_pairs_before_hashing_and_expansion() {
             .unwrap();
         let log = String::from_utf8(result.stderr).unwrap();
         assert!(result.status.success(), "{log}");
-        let s = log.lines().find_map(|l| l.strip_prefix("STATS ")).unwrap();
-        serde_json::from_str::<serde_json::Value>(s).unwrap()
+        stats(&log)
     };
     let protected = stats(&["--modify-from", "A"]);
     for key in ["results", "candidates", "expanded", "hash_bytes"] {
@@ -594,7 +589,7 @@ fn preview_stats(dir: &Path) -> serde_json::Value {
     run_success(dir, &args);
     let (csv, log) = run_success(dir, &args);
     assert_eq!(csv.lines().count(), 3);
-    serde_json::from_str(log.lines().find_map(|l| l.strip_prefix("STATS ")).unwrap()).unwrap()
+    stats(&log)
 }
 
 #[test]

@@ -109,11 +109,7 @@ fn fetch_content(conn: &Connection, id: &str) -> Result<Option<Content>> {
                     strong: r.get(3)?,
                 })
             })?;
-            let mut entries = Vec::new();
-            for row in rows {
-                entries.push(row?);
-            }
-            Ok(Some(Content::Files(entries)))
+            Ok(Some(Content::Files(rows.collect::<rusqlite::Result<_>>()?)))
         }
         other => Err(anyhow!(trf!(
             "Unknown archive analysis result: {other}",
@@ -156,64 +152,21 @@ fn migrate(conn: &mut Connection) -> Result<()> {
 
 pub struct Db(pub rusqlite::Connection);
 
+pub fn open(path: Option<&Path>) -> Result<Db> {
+    let mut conn = match path {
+        Some(p) => Connection::open(p)?,
+        None => Connection::open_in_memory()?,
+    };
+    conn.busy_timeout(Duration::from_secs(5))?;
+    conn.pragma_update(None, "foreign_keys", true)?;
+    if path.is_some() {
+        conn.pragma_update(None, "journal_mode", "WAL")?;
+    }
+    migrate(&mut conn)?;
+    Ok(Db(conn))
+}
+
 impl Db {
-    pub fn open(path: Option<&Path>) -> Result<Db> {
-        let mut conn = match path {
-            Some(p) => Connection::open(p)?,
-            None => Connection::open_in_memory()?,
-        };
-        conn.busy_timeout(Duration::from_secs(5))?;
-        conn.pragma_update(None, "foreign_keys", true)?;
-        if path.is_some() {
-            conn.pragma_update(None, "journal_mode", "WAL")?;
-        }
-        migrate(&mut conn)?;
-        Ok(Db(conn))
-    }
-
-    #[cfg(unix)]
-    pub fn encode(p: &Path) -> Vec<u8> {
-        use std::os::unix::ffi::OsStrExt;
-        p.as_os_str().as_bytes().to_vec()
-    }
-
-    #[cfg(windows)]
-    pub fn encode(p: &Path) -> Vec<u8> {
-        use std::os::windows::ffi::OsStrExt;
-        p.as_os_str()
-            .encode_wide()
-            .flat_map(|u| u.to_le_bytes())
-            .collect()
-    }
-
-    #[cfg(not(any(unix, windows)))]
-    pub fn encode(p: &Path) -> Vec<u8> {
-        p.to_string_lossy().into_owned().into_bytes()
-    }
-
-    #[cfg(unix)]
-    pub fn decode(b: &[u8]) -> PathBuf {
-        use std::os::unix::ffi::OsStringExt;
-        PathBuf::from(std::ffi::OsString::from_vec(b.to_vec()))
-    }
-
-    #[cfg(windows)]
-    pub fn decode(b: &[u8]) -> PathBuf {
-        use std::os::windows::ffi::OsStringExt;
-        let wide: Vec<u16> = b
-            .as_chunks::<2>()
-            .0
-            .iter()
-            .map(|c| u16::from_le_bytes([c[0], c[1]]))
-            .collect();
-        PathBuf::from(std::ffi::OsString::from_wide(&wide))
-    }
-
-    #[cfg(not(any(unix, windows)))]
-    pub fn decode(b: &[u8]) -> PathBuf {
-        PathBuf::from(String::from_utf8_lossy(b).into_owned())
-    }
-
     pub fn load(&self, s: &Stamp) -> Result<Option<(Option<String>, Content)>> {
         let stamp: Option<(i64, i64, i64)> = self
             .0
@@ -237,48 +190,25 @@ impl Db {
             return Ok(());
         }
         self.save_content(a)?;
-        self.save_path(a, &Db::encode(&a.path))
+        self.save_path(a, &encode(&a.path))
     }
 
     pub fn save_content(&self, a: &Archive) -> Result<()> {
         let tx = &self.0;
-        let existing_stamp: Option<(i64, i64, i64)> = tx
-            .prepare_cached("SELECT size, mtime, changed FROM files WHERE id = ?1")?
-            .query_row(params![a.stamp.id], |r| {
-                Ok((r.get(0)?, r.get(1)?, r.get(2)?))
-            })
-            .optional()?;
-        let same_stamp =
-            existing_stamp == Some((a.stamp.size as i64, a.stamp.modified, a.stamp.changed));
-        let existing_content = if same_stamp {
-            fetch_content(tx, &a.stamp.id)?
-        } else {
-            None
-        };
-        let same_info = existing_content
-            .as_ref()
-            .map(|c| same_content(c, &a.content))
-            .unwrap_or(false);
-        if same_info
-            && (a.hash.is_none() || a.hash == fetch_hash(tx, &a.stamp.id)?)
-            && existing_content
-                .as_ref()
-                .is_some_and(|old| old == a.content.as_ref())
-        {
+        let existing = self
+            .load(&a.stamp)?
+            .filter(|(_, content)| same_content(content, &a.content));
+        if existing.as_ref().is_some_and(|(hash, content)| {
+            (a.hash.is_none() || a.hash == *hash) && *content == *a.content
+        }) {
             return Ok(());
         }
-        let existing_hash = if same_info {
-            fetch_hash(tx, &a.stamp.id)?
-        } else {
-            None
-        };
-        let existing_strong: Vec<Option<String>> = if same_info {
-            match &existing_content {
-                Some(Content::Files(entries)) => entries.iter().map(|e| e.strong.clone()).collect(),
-                _ => Vec::new(),
+        let (existing_hash, existing_strong) = match existing {
+            Some((hash, Content::Files(entries))) => {
+                (hash, entries.into_iter().map(|e| e.strong).collect())
             }
-        } else {
-            Vec::new()
+            Some((hash, _)) => (hash, Vec::new()),
+            None => (None, Vec::new()),
         };
         tx.execute(
             "INSERT INTO files(id, size, mtime, changed) VALUES(?1, ?2, ?3, ?4) \
@@ -377,16 +307,12 @@ impl Db {
     pub fn prune(&self) -> Result<usize> {
         let paths: Vec<Vec<u8>> = {
             let mut stmt = self.0.prepare("SELECT path FROM paths")?;
-            let rows = stmt.query_map([], |r| r.get::<_, Vec<u8>>(0))?;
-            let mut values = Vec::new();
-            for row in rows {
-                values.push(row?);
-            }
-            values
+            stmt.query_map([], |r| r.get(0))?
+                .collect::<rusqlite::Result<_>>()?
         };
         let mut gone = Vec::new();
         for path in &paths {
-            if let Err(error) = std::fs::symlink_metadata(Db::decode(path))
+            if let Err(error) = std::fs::symlink_metadata(decode(path))
                 && error.kind() == std::io::ErrorKind::NotFound
             {
                 gone.push(path.clone());
@@ -414,17 +340,7 @@ impl Db {
         let resolved: Vec<PathBuf> = if a.roots.is_empty() {
             roots.to_vec()
         } else {
-            a.roots
-                .iter()
-                .map(|&i| {
-                    roots.get(i).cloned().ok_or_else(|| {
-                        anyhow!(trf!(
-                            "Invalid input root index {i}",
-                            "入力ルート番号 {i} が不正です"
-                        ))
-                    })
-                })
-                .collect::<Result<Vec<_>>>()?
+            a.roots.iter().map(|&i| roots[i].clone()).collect()
         };
         let tx = &self.0;
         tx.prepare_cached(
@@ -436,27 +352,48 @@ impl Db {
             a.stamp.modified,
             a.stamp.changed
         ])?;
-        let path = Db::encode(&a.path);
+        let path = encode(&a.path);
         self.save_path(a, &path)?;
         for root in &resolved {
             tx.prepare_cached("INSERT OR IGNORE INTO path_roots(path, root) VALUES(?1, ?2)")?
-                .execute(params![path, Db::encode(root)])?;
+                .execute(params![path, encode(root)])?;
         }
 
         Ok(())
     }
 }
 
-pub fn open(path: Option<&Path>) -> Result<Db> {
-    Db::open(path)
-}
-
+#[cfg(unix)]
 pub fn encode(p: &Path) -> Vec<u8> {
-    Db::encode(p)
+    use std::os::unix::ffi::OsStrExt;
+    p.as_os_str().as_bytes().to_vec()
 }
 
+#[cfg(windows)]
+pub fn encode(p: &Path) -> Vec<u8> {
+    use std::os::windows::ffi::OsStrExt;
+    p.as_os_str()
+        .encode_wide()
+        .flat_map(|u| u.to_le_bytes())
+        .collect()
+}
+
+#[cfg(unix)]
 pub fn decode(b: &[u8]) -> PathBuf {
-    Db::decode(b)
+    use std::os::unix::ffi::OsStringExt;
+    PathBuf::from(std::ffi::OsString::from_vec(b.to_vec()))
+}
+
+#[cfg(windows)]
+pub fn decode(b: &[u8]) -> PathBuf {
+    use std::os::windows::ffi::OsStringExt;
+    let wide: Vec<u16> = b
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .map(|c| u16::from_le_bytes([c[0], c[1]]))
+        .collect();
+    PathBuf::from(std::ffi::OsString::from_wide(&wide))
 }
 
 #[cfg(test)]
@@ -521,7 +458,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("x.zip");
         fs::write(&path, b"0123456789").unwrap();
-        let db = Db::open(None).unwrap();
+        let db = open(None).unwrap();
         let mut a = sample(path.clone(), "id1");
         db.save(&a).unwrap();
         a.hash = None;
@@ -586,7 +523,7 @@ mod tests {
         fs::write(&apath, b"0123456789").unwrap();
         let a = sample(apath, "id1");
         {
-            let db = Db::open(Some(&dbpath)).unwrap();
+            let db = open(Some(&dbpath)).unwrap();
             let version: i64 =
                 db.0.query_row("PRAGMA user_version", [], |r| r.get(0))
                     .unwrap();
@@ -597,7 +534,7 @@ mod tests {
             assert_eq!(fk, 1);
             db.save(&a).unwrap();
         }
-        let db = Db::open(Some(&dbpath)).unwrap();
+        let db = open(Some(&dbpath)).unwrap();
         assert!(db.load(&a.stamp).unwrap().is_some());
     }
 

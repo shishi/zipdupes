@@ -83,12 +83,12 @@ fn same_entity(items: &[Archive], a: usize, b: usize) -> bool {
 
 fn same_hash(items: &[Archive], a: usize, b: usize) -> bool {
     match (&items[a].hash, &items[b].hash) {
-        (Some(x), Some(y)) => !x.is_empty() && x == y,
+        (Some(x), Some(y)) => x == y,
         _ => false,
     }
 }
 
-fn cross_ok(items: &[Archive], a: usize, b: usize) -> bool {
+pub fn cross_ok(items: &[Archive], a: usize, b: usize) -> bool {
     items[a]
         .roots
         .iter()
@@ -156,9 +156,7 @@ pub fn compare(
         if !item.stamp.id.is_empty() {
             by_entity.entry(&item.stamp.id).or_default().push(i);
         }
-        if let Some(h) = &item.hash
-            && !h.is_empty()
-        {
+        if let Some(h) = &item.hash {
             by_hash.entry(h).or_default().push(i);
         }
     }
@@ -204,64 +202,37 @@ pub fn compare(
             let common = std::mem::take(&mut common_by_archive[a]);
             let (a, b) = (a.min(b), a.max(b));
             candidates_total += 1;
-            if same_entity(items, a, b) {
-                if f.include_hardlinks && (!f.cross_only || cross_ok(items, a, b)) {
-                    let metrics = if preps[a].files && preps[b].files {
-                        pair_metrics(&preps[a], &preps[b], common)
-                    } else {
-                        Metrics::default()
-                    };
-                    emit(Hit {
-                        kind: Kind::Hardlinked,
-                        a,
-                        b,
-                        others: Vec::new(),
-                        metrics,
-                    })?;
-                }
-                continue;
-            }
-            if same_hash(items, a, b) {
-                if !f.cross_only || cross_ok(items, a, b) {
-                    let metrics = if preps[a].files && preps[b].files {
-                        pair_metrics(&preps[a], &preps[b], common)
-                    } else {
-                        Metrics::default()
-                    };
-                    emit(Hit {
-                        kind: Kind::Identical,
-                        a,
-                        b,
-                        others: Vec::new(),
-                        metrics,
-                    })?;
-                }
-                continue;
-            }
-            if !preps[a].files || !preps[b].files {
-                continue;
-            }
-            let m = pair_metrics(&preps[a], &preps[b], common);
-            if m.common == 0 {
-                continue;
-            }
-            let (kind, ha, hb, hm) = if m.left_only == 0 && m.right_only == 0 {
-                (Kind::Equivalent, a, b, m)
-            } else if m.left_only == 0 {
-                (Kind::Subset, a, b, m)
-            } else if m.right_only == 0 {
-                (Kind::Subset, b, a, swapped(&m))
+            let metrics = if preps[a].files && preps[b].files {
+                pair_metrics(&preps[a], &preps[b], common)
             } else {
-                (Kind::Partial, a, b, m)
+                Metrics::default()
+            };
+            let (kind, ha, hb, metrics) = if same_entity(items, a, b) {
+                if !f.include_hardlinks {
+                    continue;
+                }
+                (Kind::Hardlinked, a, b, metrics)
+            } else if same_hash(items, a, b) {
+                (Kind::Identical, a, b, metrics)
+            } else if metrics.common == 0 {
+                continue;
+            } else if metrics.left_only == 0 && metrics.right_only == 0 {
+                (Kind::Equivalent, a, b, metrics)
+            } else if metrics.left_only == 0 {
+                (Kind::Subset, a, b, metrics)
+            } else if metrics.right_only == 0 {
+                (Kind::Subset, b, a, swapped(&metrics))
+            } else {
+                (Kind::Partial, a, b, metrics)
             };
             if f.cross_only && !cross_ok(items, a, b) {
                 continue;
             }
             if kind == Kind::Partial
                 && (f.no_partial
-                    || hm.common < f.min_common
-                    || hm.left_ratio.max(hm.right_ratio) < f.min_overlap
-                    || hm.jaccard < f.min_jaccard)
+                    || metrics.common < f.min_common
+                    || metrics.left_ratio.max(metrics.right_ratio) < f.min_overlap
+                    || metrics.jaccard < f.min_jaccard)
             {
                 continue;
             }
@@ -270,7 +241,7 @@ pub fn compare(
                 a: ha,
                 b: hb,
                 others: Vec::new(),
-                metrics: hm,
+                metrics,
             })?;
         }
     }
@@ -303,7 +274,6 @@ pub fn compare(
                 cand.extend(index[key].iter().map(|&(archive, _)| archive));
             }
             if let Some(h) = &items[target].hash
-                && !h.is_empty()
                 && let Some(list) = by_hash.get(h.as_str())
             {
                 cand.extend(list.iter().copied());
@@ -311,7 +281,7 @@ pub fn compare(
             cand.remove(&target);
 
             let mut single = false;
-            let mut seen_entities: HashSet<String> = HashSet::new();
+            let mut seen_entities: HashSet<&str> = HashSet::new();
             let mut reps: Vec<usize> = Vec::new();
             for c in cand {
                 if !items[c].stamp.reliable()
@@ -326,27 +296,18 @@ pub fn compare(
                     single = true;
                     break;
                 }
-                let entity = if items[c].stamp.id.is_empty() {
-                    format!("\0{c}")
-                } else {
-                    items[c].stamp.id.clone()
-                };
-                if seen_entities.insert(entity) {
+                if seen_entities.insert(&items[c].stamp.id) && preps[c].files {
                     reps.push(c);
                 }
             }
             if single || reps.len() < 2 {
                 continue;
             }
-            let reps: Vec<usize> = reps.into_iter().filter(|&c| preps[c].files).collect();
-            if reps.len() < 2 {
-                continue;
-            }
 
-            let mut pool: HashMap<Key, u64> = HashMap::new();
+            let mut pool: HashMap<&Key, u64> = HashMap::new();
             for &c in &reps {
                 for (key, &count) in &preps[c].counts {
-                    let entry = pool.entry(key.clone()).or_insert(0);
+                    let entry = pool.entry(key).or_insert(0);
                     if f.ignore_multiplicity {
                         *entry = (*entry).max(count);
                     } else {
@@ -361,30 +322,23 @@ pub fn compare(
             if !covered {
                 continue;
             }
-            if f.cross_only && !reps.iter().any(|&c| cross_ok(items, target, c)) {
-                continue;
-            }
 
             let left = preps[target].total;
             let right: u64 = pool.values().sum();
             let pool_bytes: u64 = pool.iter().map(|(k, &c)| c * k.size()).sum();
-            let mut common_bytes = 0u64;
-            for (key, &need) in &preps[target].counts {
-                let have = pool.get(key).copied().unwrap_or(0);
-                common_bytes += need.min(have) * key.size();
-            }
+            let common_bytes = preps[target].bytes;
             let metrics = Metrics {
                 left,
                 right,
                 common: left,
                 left_only: 0,
-                right_only: right.saturating_sub(left),
+                right_only: right - left,
                 common_bytes,
                 left_bytes: 0,
                 right_bytes: pool_bytes.saturating_sub(common_bytes),
-                left_ratio: ratio(left, left),
+                left_ratio: 1.0,
                 right_ratio: ratio(left, right),
-                jaccard: ratio(left, left + right - left),
+                jaccard: ratio(left, right),
             };
             emit(Hit {
                 kind: Kind::UnionSubset,
@@ -498,6 +452,7 @@ mod tests {
                 .all(|h| h.kind == Kind::Equivalent && h.b == h.a + 1)
         );
     }
+
     fn pairs(hits: &[Hit]) -> Vec<(Kind, usize, usize)> {
         hits.iter().map(|h| (h.kind, h.a, h.b)).collect()
     }
