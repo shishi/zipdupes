@@ -48,8 +48,18 @@ To test interactive mode, follow these steps.
 4. Press **Esc** to cancel. Check that the terminal restores input and the cursor.
 5. Run the same command again. Press **Enter**, then **y**. Check that zipdupes deletes the copy in A and keeps the copy in B.
 
-## Benchmark with 10,000 archives
+## Measure speed and read volume
 
 ```sh
 python3 tools/bench.py target/release/zipdupes --count 10000
 ```
+
+The script generates 6 synthetic datasets in turn: no duplicates, exact matches, same contents, containment, a shared file, and partial overlap. For each dataset, it measures a first run with a new database and a second run with the same database. With `--full`, it instead measures one run per dataset with a new database and also decompresses and compares candidate contents. Run the script on Linux.
+
+Measurements also use your [settings](cli.en.md#settings). If `verification.mode` is `full`, the second run rereads candidate archives even without `--full`.
+
+Each measurement prints one line of JSON. `elapsed_seconds` covers process startup through exit and excludes data generation. `peak_rss_kb` is the peak resident memory of the process in KiB, and `db_size_bytes` is the database size. See [Reading the statistics](cli.en.md#reading-the-statistics) for the fields in `stats`.
+
+Byte counts show how much zipdupes read, which differs from physical disk transfers. The script does not clear the OS cache. Results from synthetic data do not predict NAS performance.
+
+If every archive shares a file, the number of pairs to compare grows with the square of the number of archives. Even when the second run skips rereading, it still has to make these comparisons.

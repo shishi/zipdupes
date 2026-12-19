@@ -12,7 +12,7 @@ Command-line options override saved settings, which override the defaults below.
 
 The settings file is `zipdupes.toml` in the user settings directory. On Windows, the path is `%LOCALAPPDATA%\zipdupes\zipdupes.toml`. On Linux, the path is `~/.config/zipdupes/zipdupes.toml`. If `XDG_CONFIG_HOME` is an absolute path, zipdupes uses `$XDG_CONFIG_HOME/zipdupes/zipdupes.toml` instead. Save the file as UTF-8 if you edit it directly.
 
-On Windows, zipdupes looks for `zipdupes.toml` next to the default `index.sqlite3`. If absent, it reads the old `%APPDATA%\zipdupes\zipdupes.toml`. If neither exists, it reads only `lang` from `[display]` in `%APPDATA%\zipdupes\zipdupes.ini`. On Linux, if the TOML file is absent, it reads the same key from `zipdupes.ini` in the user settings directory.
+On Windows, zipdupes looks for `zipdupes.toml` next to the default `index.sqlite3`. If absent, it reads `%APPDATA%\zipdupes\zipdupes.toml`. If neither exists, it reads only `lang` from `[display]` in `%APPDATA%\zipdupes\zipdupes.ini`. On Linux, if the TOML file is absent, it reads the same key from `zipdupes.ini` in the user settings directory.
 
 The recommended template is [zipdupes.toml in the repository root](../zipdupes.toml). Copy the values you need into your settings file. zipdupes does not read a `zipdupes.toml` file from the current directory. Use single quotes for paths. For example, write `path = 'C:\Data\zipdupes\index.sqlite3'`.
 
@@ -121,7 +121,7 @@ Press `d` to delete, `h` to create hard links, or `v` to quarantine. Switching a
 
 `zipdupes show [--db PATH] [--format text|csv]` reads only pending operations from the database you used for the dry run. It skips archive verification. If the dry run found no targets, `show` reports zero operations and `show --format csv` prints only the header. Both commands succeed. If the database holds no plan, `show` returns an error.
 
-- `text` is the default. It shows the creation time in UTC and the action. It marks each input directory as modifiable or protected and lists the targets and archives to keep. The summary shows the pending count and estimated savings in logical and physical bytes. The creation time stays the same across batches. Older plans without a timestamp show an unknown creation time.
+- `text` is the default. It shows the creation time in UTC and the action. It marks each input directory as modifiable or protected and lists the targets and archives to keep. The summary shows the pending count and estimated savings in logical and physical bytes. The creation time stays the same across batches. Plans without a timestamp show an unknown creation time.
 - `csv` writes only the [five dry-run columns](#save-a-csv-report). It omits the creation time and totals.
 
 ## Apply a saved plan

@@ -12,7 +12,7 @@
 
 設定ファイルはユーザー設定ディレクトリの `zipdupes.toml` です。Windows では `%LOCALAPPDATA%\zipdupes\zipdupes.toml` です。Linux では `~/.config/zipdupes/zipdupes.toml` です。`XDG_CONFIG_HOME` に絶対パスを指定した場合は `$XDG_CONFIG_HOME/zipdupes/zipdupes.toml` です。ファイルを直接編集する場合は UTF-8 で保存してください。
 
-Windows では既定の `index.sqlite3` と同じフォルダーの `zipdupes.toml` を優先します。なければ旧 `%APPDATA%\zipdupes\zipdupes.toml` を読みます。どちらもなければ `%APPDATA%\zipdupes\zipdupes.ini` の `[display]` から `lang` だけを引き継ぎます。Linux では TOML がなければ設定フォルダーの `zipdupes.ini` から同じ項目を引き継ぎます。
+Windows では既定の `index.sqlite3` と同じフォルダーの `zipdupes.toml` を優先します。なければ `%APPDATA%\zipdupes\zipdupes.toml` を読みます。どちらもなければ `%APPDATA%\zipdupes\zipdupes.ini` の `[display]` から `lang` だけを読みます。Linux では TOML がなければ設定フォルダーの `zipdupes.ini` から同じ項目を読みます。
 
 推奨値のテンプレートは[リポジトリ直下の zipdupes.toml](../zipdupes.toml)です。必要な値をユーザー設定ファイルへコピーしてください。カレントディレクトリの `zipdupes.toml` は自動では読みません。パスには単一引用符を使えます。たとえば `path = 'C:\Data\zipdupes\index.sqlite3'` のように書きます。
 
@@ -119,7 +119,7 @@ d で削除、h でリンク、v で隔離を選びます。切り替えても�
 
 `zipdupes show [--db PATH] [--format text|csv]` は、予行と同じ DB から未実行の操作だけを読み出します。書庫の再検証はしません。対象が 0 件の予行も保存されます。`show` は計画が 0 件であることを表示し、`show --format csv` は見出しだけを出力します。どちらも正常終了します。保存した計画がなければエラーになります。
 
-- `text`（既定）では、計画の作成日時（UTC）と操作の種類を表示します。入力ディレクトリごとに変更対象か保護対象かを示し、変更する書庫と残す書庫を一覧にします。残りの件数と削減見込み容量（論理・物理）も表示します。分割して実行しても作成日時は変わりません。旧版の計画で日時の記録がない場合は作成日時が不明と表示します。
+- `text`（既定）では、計画の作成日時（UTC）と操作の種類を表示します。入力ディレクトリごとに変更対象か保護対象かを示し、変更する書庫と残す書庫を一覧にします。残りの件数と削減見込み容量（論理・物理）も表示します。分割して実行しても作成日時は変わりません。計画に日時の記録がない場合は、作成日時が不明と表示します。
 - `csv` では、[予行と同じ 5 列](#一覧を保存する)だけを出力します。作成日時や集計は含みません。
 
 ## 保存した計画を実行する
