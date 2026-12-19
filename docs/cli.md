@@ -1,170 +1,176 @@
-# コマンドリファレンス
+# Command reference
 
-[English](cli.en.md)
+[日本語](cli.ja.md)
 
-## 設定
+## Settings
 
-[設定ファイルを編集する](usage.md#設定を変更する)と、次回起動から反映されます。zipdupes はこのファイルを読み取るだけです。
+Edit [your settings file](usage.md#change-settings) to change the defaults for future runs. zipdupes only reads this file.
 
-設定ファイルに構文エラーや既知の項目の値に誤りがある場合は、ファイルを直接修正してください。別の DB で処理を始めないよう、修正するまでヘルプとバージョン表示以外の操作を停止します。
+If the file has a syntax error or an invalid value for a known setting, edit the file directly. To avoid using the wrong database, zipdupes allows only help and version requests until you fix the error.
 
-設定が有効な場合は、コマンドラインで明示した値を優先します。指定がなければ保存した値を使い、保存した値もなければ下表の既定値を使います。保存した真偽値を今回だけ無効にするには、`--stats=false` のように等号で値を指定します。
+Command-line options override saved settings, which override the defaults below. To turn off a saved flag for one run, use the equals sign, as in `--stats=false`.
 
-設定ファイルはユーザー設定ディレクトリの `zipdupes.toml` です。Windows では `%LOCALAPPDATA%\zipdupes\zipdupes.toml` です。Linux では `~/.config/zipdupes/zipdupes.toml` です。`XDG_CONFIG_HOME` に絶対パスを指定した場合は `$XDG_CONFIG_HOME/zipdupes/zipdupes.toml` です。ファイルを直接編集する場合は UTF-8 で保存してください。
+The settings file is `zipdupes.toml` in the user settings directory. On Windows, the path is `%LOCALAPPDATA%\zipdupes\zipdupes.toml`. On Linux, the path is `~/.config/zipdupes/zipdupes.toml`. If `XDG_CONFIG_HOME` is an absolute path, zipdupes uses `$XDG_CONFIG_HOME/zipdupes/zipdupes.toml` instead. Save the file as UTF-8 if you edit it directly.
 
-Windows では既定の `index.sqlite3` と同じフォルダーの `zipdupes.toml` を優先します。なければ `%APPDATA%\zipdupes\zipdupes.toml` を読みます。どちらもなければ `%APPDATA%\zipdupes\zipdupes.ini` の `[display]` から `lang` だけを読みます。Linux では TOML がなければ設定フォルダーの `zipdupes.ini` から同じ項目を読みます。
+On Windows, zipdupes looks for `zipdupes.toml` next to the default `index.sqlite3`. If absent, it reads `%APPDATA%\zipdupes\zipdupes.toml`. If neither exists, it reads only `lang` from `[display]` in `%APPDATA%\zipdupes\zipdupes.ini`. On Linux, if the TOML file is absent, it reads the same key from `zipdupes.ini` in the user settings directory.
 
-推奨値のテンプレートは[リポジトリ直下の zipdupes.toml](../zipdupes.toml)です。必要な値をユーザー設定ファイルへコピーしてください。カレントディレクトリの `zipdupes.toml` は自動では読みません。パスには単一引用符を使えます。たとえば `path = 'C:\Data\zipdupes\index.sqlite3'` のように書きます。
+The recommended template is [zipdupes.toml in the repository root](../zipdupes.toml). Copy the values you need into your settings file. zipdupes does not read a `zipdupes.toml` file from the current directory. Use single quotes for paths. For example, write `path = 'C:\Data\zipdupes\index.sqlite3'`.
 
-| 設定 | 意味と値 | 対応するオプション |
+| Setting | Meaning and values | Corresponding option |
 |---|---|---|
-| `display.lang` | 表示言語。`en` は英語、`ja` は日本語。既定は `en` | `--lang en`・`--lang ja` |
-| `display.sort` | 対話一覧の初期順。`path`・`size`（大きい順）・`kind`。既定は `path` | `find --sort` |
-| `display.stats` | 統計を標準エラーへ出すかどうか。既定は無効 | `--stats` |
-| `database.path` | 索引 DB。空欄なら標準の DB。指定する場合はローカルの絶対パス | `--db`・`--no-db` |
-| `performance.threads` | 並列数。`auto` は利用可能な CPU 数と 8 の小さい方。固定する場合は引用符なしの正の整数 | `--threads` |
-| `search.extensionless` | 拡張子のない ZIP も探すかどうか。既定は無効 | `--extensionless` |
-| `search.include_hardlinks` | 同じ実体への別パスも表示するかどうか。既定は無効 | `--include-hardlinks` |
-| `search.no_partial` | 部分重複を隠すかどうか。既定は無効 | `--no-partial` |
-| `search.union_coverage` | 複数の書庫を合わせた包含も調べるかどうか。既定は無効 | `--union-coverage` |
-| `search.min_common` | 共通ファイル数の下限。既定は 1 | `--min-common` |
-| `search.min_overlap` | 左右の包含率の大きい方の下限。範囲は 0 から 1。既定は 0 | `--min-overlap` |
-| `search.min_jaccard` | 共通件数を和集合の件数で割った値の下限。範囲は 0 から 1。既定は 0 | `--min-jaccard` |
-| `verification.mode` | 検索時の検証方法。`metadata`・`on-delete`・`full`。既定は `on-delete` | `--verification` |
-| `operation.keep` | 残す書庫の優先条件。`first`・`smallest`・`largest`・`oldest`・`newest`。既定は `first` | `--keep` |
-| `operation.quarantine_dir` | 隔離先。空欄または絶対パス。既存フォルダーを指定します | `--quarantine-dir` |
-| `operation.remove_empty_dirs` | 書庫の削除で空になった親フォルダーを削除するかどうか。既定は無効 | `--remove-empty-dirs` |
+| `display.lang` | Display language. Use `en` for English or `ja` for Japanese. The default is `en`. | `--lang en` or `--lang ja` |
+| `display.sort` | Initial order in the interactive list. Values are `path`, `size` (largest first), and `kind`. The default is `path`. | `find --sort` |
+| `display.stats` | Write statistics to standard error. The default is off. | `--stats` |
+| `database.path` | Index database. Leave empty for the default database. Use an absolute local path otherwise. | `--db` or `--no-db` |
+| `performance.threads` | Thread count. `auto` uses the smaller of the available CPU count and 8. Use a positive integer without quotes for a fixed count. | `--threads` |
+| `search.extensionless` | Search for ZIP files without extensions. The default is off. | `--extensionless` |
+| `search.include_hardlinks` | Show other paths to the same file. The default is off. | `--include-hardlinks` |
+| `search.no_partial` | Hide partial matches. The default is off. | `--no-partial` |
+| `search.union_coverage` | Check whether several archives together cover another archive. The default is off. | `--union-coverage` |
+| `search.min_common` | Minimum number of common entries. The default is 1. | `--min-common` |
+| `search.min_overlap` | Minimum for the larger coverage ratio. The range is 0 to 1. The default is 0. | `--min-overlap` |
+| `search.min_jaccard` | Minimum for shared entries divided by the union size. The range is 0 to 1. The default is 0. | `--min-jaccard` |
+| `verification.mode` | Verification during searches. Values are `metadata`, `on-delete`, and `full`. The default is `on-delete`. | `--verification` |
+| `operation.keep` | Priority for the archive to keep. Values are `first`, `smallest`, `largest`, `oldest`, and `newest`. The default is `first`. | `--keep` |
+| `operation.quarantine_dir` | Quarantine directory. Leave empty or use an absolute path to an existing folder. | `--quarantine-dir` |
+| `operation.remove_empty_dirs` | Remove parent directories emptied by archive deletion. The default is off. | `--remove-empty-dirs` |
 
-`database.path` を変えると、次回起動から別の DB を使います。`show` と `apply` は予行と同じ DB を読む必要があります。計画が残っている間は設定を変えないか、`--db` で同じパスを明示してください。`--db` と `--no-db` は `database.path` より優先します。
+If you change `database.path`, the next run uses a different database. `show` and `apply` must read the same database as the dry run. While a plan remains, keep the setting unchanged or pass the same path with `--db`. `--db` and `--no-db` take precedence over `database.path`.
 
-自動実行（`--auto`）と変更を許可する範囲（`--modify-from`）は実行ごとに指定します。操作（`--action`）と内容一致時のハードリンク置換の許可（`--allow-equivalent-hardlinks`）も保存できません。`operation.quarantine_dir` も隔離を有効にしません。隔離するには、起動時に `--action quarantine` を指定するか、対話一覧で `v` を押します。
+Settings do not enable automatic execution (`--auto`), the writable roots (`--modify-from`), the action (`--action`), or hard link replacement for equivalent archives (`--allow-equivalent-hardlinks`). Specify these options on each run. The `operation.quarantine_dir` setting also does not enable quarantine. Choose `--action quarantine` at startup or press `v` in the interactive list.
 
-表示言語は `--lang ja`（日本語）か `--lang en`（英語）でも指定できます。たとえば `zipdupes --lang ja --help` で日本語の説明を表示します。オプションも設定もなければ、OS の言語にかかわらず英語です。
+You can also select the display language with `--lang ja` for Japanese or `--lang en` for English. For example, `zipdupes --lang ja --help` shows command descriptions in Japanese. With no option or setting, zipdupes uses English regardless of the system language.
 
-日本語表示では、`verify` の判定も日本語になります。たとえば `MODIFIED` は「変更あり」と表示されます。スクリプトで英語の判定を読み取る場合は `--lang en` を使ってください。
+In Japanese, `verify` also displays its results in Japanese. Use `--lang en` in scripts that read status codes such as `MODIFIED`.
 
-表示言語を変えても CSV・JSON・JSONL の出力は変わりません。CSV の見出しや「削除」などの値は英語表示でも日本語のままです。
+The display language does not affect CSV, JSON, or JSONL output. CSV headers and values such as `削除` (delete) stay in Japanese.
 
-## 検索と変更
+## Search and modification
 
-`zipdupes [find] A [B ...]` は入力ディレクトリを再帰走査します。コマンド名と同名のディレクトリを検索するには、`zipdupes find apply` のように `find` を明示します。共通オプションはコマンド名の前にも置けます。ただし、`apply` を実行する場合や同名のパスがある場合は、`zipdupes apply --db state.db` のようにコマンド名を先頭に置きます。設定に対応するオプションを明示しない場合は、設定値を使います。設定に対応しないフラグは明示した場合だけ有効です。
+`zipdupes [find] A [B ...]` scans the input directories recursively. To search a directory named after a command, use an explicit command such as `zipdupes find apply`. Global options can precede the command. Put the command first if you run `apply` or if a path has the same name as the command, as in `zipdupes apply --db state.db`. Options that correspond to a setting use the setting value when you omit them. Other flags stay off unless you specify them.
 
-| オプション | 意味 |
+| Option | Description |
 |---|---|
-| `--cross-only` | 所属する入力ルートが異なる組み合わせだけを出力 |
-| `--include-hardlinks` | 同じ実体への別パスを HARDLINKED として表示 |
-| `--ignore-multiplicity` | 検索では同一内容を 1 件と数える。変更の安全判定では回数を維持 |
-| `--union-coverage` | 異なる実体の合計で覆える場合も検索 |
-| `--no-partial` | 部分重複を表示しない |
-| `--min-common N` | 共通件数の下限。既定 1 |
-| `--min-overlap R` | 左右の包含率の大きい方の下限。0～1、既定 0 |
-| `--min-jaccard R` | 共通数を和集合の件数で割った値の下限。0～1、既定 0 |
-| `--verification MODE` | metadata と既定の on-delete は検索で中央ディレクトリを使用。full は候補の中身も照合。変更時は全モードで再検証 |
-| `--format FORMAT` | text が既定。json は配列、jsonl は 1 行 1 結果、csv（別名 list）は見出し付き CSV |
-| `--sort ORDER` | 対話一覧の初期順。`path`・`size`（大きい順）・`kind`。既定は `display.sort` の設定 |
-| `--modify-from DIR` | 変更を許す入力ルート。hardlink は 1 回だけ指定。ほかの操作では複数回指定可。別名 `--delete-from`。未指定のルートにも属するパスは保護 |
-| `--keep POLICY` | 既定の first は入力順。smallest と largest は書庫サイズ、oldest と newest は更新日時。保護を優先し、同順位は入力順・パス順 |
-| `--action ACTION` | delete は削除、hardlink は残す書庫と実体を共有、quarantine は隔離 |
-| `--quarantine-dir DIR` | 隔離先はこのオプションか `operation.quarantine_dir` で指定。同一ボリュームの既存ディレクトリ。同名があれば停止 |
-| `--allow-equivalent-hardlinks` | 内容一致でも置換を許可。内部名・属性などは残す書庫のものになる |
-| `--interactive` | 端末で選択して確認 |
-| `--remove-empty-dirs` | 削除で空になった親フォルダーを順に削除。最も近い入力ルートは残す |
-| `--auto` | 保護範囲と保存条件を満たす候補を一括処理 |
-| `--dry-run` | 書庫を変更せずに検証し、索引を更新して計画を DB に保存 |
+| `--cross-only` | Report only pairs that span different input roots. |
+| `--include-hardlinks` | Show different paths to the same file as `HARDLINKED`. |
+| `--ignore-multiplicity` | Count identical content once during searches. Safety checks for changes still count every occurrence. |
+| `--union-coverage` | Check whether multiple distinct archives together cover all entries in another archive. |
+| `--no-partial` | Hide partial matches. |
+| `--min-common N` | Minimum number of common entries. Defaults to 1. |
+| `--min-overlap R` | Minimum value for the larger of the two coverage ratios. Accepts 0 to 1. Defaults to 0. |
+| `--min-jaccard R` | Minimum ratio of the number of common entries to the number of entries in the union. Accepts 0 to 1. Defaults to 0. |
+| `--verification MODE` | Both `metadata` and the default `on-delete` use the ZIP central directory for searches. `full` also compares candidate contents. All modes recheck archives before making changes. |
+| `--format FORMAT` | Defaults to `text`. Use `json` for an array, `jsonl` for one result per line, or `csv` (alias `list`) for CSV with a header. |
+| `--sort ORDER` | Initial order in the interactive list. Values are `path`, `size` (largest first), and `kind`. The default comes from `display.sort`. |
+| `--modify-from DIR` | Allow changes under this input root. Specify this option exactly once for `hardlink`. Other actions allow multiple roots. You can also use `--delete-from`. Paths that also belong to a root you did not specify remain protected. |
+| `--keep POLICY` | The default, `first`, uses input order. `smallest` and `largest` use archive size. `oldest` and `newest` use modification time. Protected archives take priority. Input order breaks ties, followed by path order. |
+| `--action ACTION` | `delete` removes the target. `hardlink` replaces it with a hard link to the archive you keep. `quarantine` moves it to quarantine. |
+| `--quarantine-dir DIR` | Set the destination with this option or `operation.quarantine_dir`. Specify an existing directory on the same volume. A name conflict stops the operation. |
+| `--allow-equivalent-hardlinks` | Allow hard link replacement when only the contents match. The archive you keep determines entry names, attributes, and other metadata. |
+| `--interactive` | Select and confirm changes in the terminal. |
+| `--remove-empty-dirs` | For delete only, remove empty parents up to but excluding the nearest input root. |
+| `--auto` | Process all candidates that meet the protection and retention rules. |
+| `--dry-run` | Check changes without modifying archives. Update the index and save the verified plan in the database. |
 
-3 種類の下限はすべて `PARTIAL` にだけ適用します。変更モードでは `--action` と `--modify-from` が必要です。`--interactive` と `--auto` は併用できません。`--dry-run` は実行より優先します。
+All three minimum thresholds apply only to `PARTIAL`. Changes require both `--action` and `--modify-from`. Choose at most one of `--interactive` and `--auto`. `--dry-run` takes precedence over execution.
 
-### 比較する範囲を指定する
+### Choose which archives to compare
 
 ```sh
 zipdupes find A B C --modify-from A --modify-from C --action delete --dry-run --format csv
 ```
 
-この例では A と C だけを削除候補にします。A 内・C 内・A と C の重複に加え、A と B、C と B も比較します。B 内の重複は調べません。`--cross-only` を加えると、異なる入力にまたがる組だけを調べます。
+Only archives in A and C qualify for deletion. The search compares archives within A, within C, and across A and C. It also compares A with B and C with B, but skips pairs within B. Add `--cross-only` to compare only pairs that span different inputs.
 
-`--modify-from` は検索だけでも比較範囲を絞ります。指定がなければ全入力を比較します。指定があれば、変更可能な書庫を少なくとも 1 つ含む組だけを調べます。複数書庫による包含では、変更可能な書庫を覆えるかどうかを調べます。保護側の書庫も残す書庫の候補に使うので、全入力の走査は行います。
+`--modify-from` also limits comparisons in a search without changes. By default, zipdupes compares all inputs. With this option, each pair must include at least one archive that zipdupes can modify. For union coverage, zipdupes checks whether other archives together cover an archive it can modify. It scans all inputs because protected archives can also supply the contents you keep.
 
-### 同じフォルダー内の書庫をハードリンクに置き換える
+### Replace duplicates with hard links within each directory
 
 ```sh
 zipdupes find A B --modify-from A --action hardlink --dry-run --format csv
 ```
 
-A と B を検索し、A の直下と各サブフォルダーで、それぞれ同じフォルダーにある書庫だけを置換候補にします。A と B の間や、A の中の別々のフォルダーをまたぐ組は候補にしません。既定では書庫全体がバイト単位で一致する場合に限ります。
+zipdupes searches A and B. It considers replacements separately in A and each of its subdirectories. Both archives must have the same parent directory. By default, their bytes must match exactly.
 
-`--modify-from` が 1 回でなければ検索前に停止します。対話中に変更先が複数ある状態で `h` を押すとエラーで終了し、`t` で操作を切り替えるとハードリンクを飛ばします。以前に保存した計画も `apply` で同じ制限を確認します。
+Specify `--modify-from` exactly once or the command stops before scanning. With multiple writable roots in interactive mode, pressing `h` exits with an error and `t` skips hard links. The same restrictions apply when you run `apply` on an older plan.
 
-### 一覧を保存する
+### Save a CSV report
 
 ```sh
 zipdupes find A B --format csv > zipdupes-pairs.csv
 zipdupes find A B --modify-from A --action delete --dry-run --format csv > zipdupes-deletions.csv
 ```
 
-通常検索では比較した組の分類・判定・書庫 A・書庫 B を出力します。複数の書庫で内容を補う `UNION_SUBSET` では、書庫 B の列に内容を補う書庫をすべて JSON 配列で表示します。`--dry-run` を指定すると、検証が完了した計画の操作・分類・対象・残す書庫・対象サイズ（バイト）を出力します。対象サイズは実際に空く容量とは異なります。
+A regular search lists the match type, verdict, archive A, and archive B for each pair. For `UNION_SUBSET`, the archive B column contains a JSON array of all archives to keep. With `--dry-run`, the report lists only verified operations. Each row gives the action, match type, target, archives to keep, and target size in bytes. The target size can differ from the space you reclaim.
 
-`--verification full` を指定せずに CSV で削除を予行すると、完全一致・内容一致・包含の可能性がある組だけを展開して検証します。この場合、`--stats` の `candidates` は展開前の候補ペア数です。展開しない書庫では、内部ファイルの破損による警告は出ません。たとえば、部分重複しかない場合や、2 書庫に共通の内容がない場合です。同じ実体への別パスしか見つからない場合も同様です。
+Without `--verification full`, a CSV deletion dry run limits decompression to potential exact matches, equivalent archives, and containment pairs. In this mode, `candidates` in `--stats` counts pairs before decompression. You will not see warnings about damaged file data in archives that zipdupes skips. Examples include partial matches only, two archives with no shared entries, and paths that match only through hard links to the same file.
 
-検索候補を通常どおり展開して検証するには `--verification full` を指定してください。候補に限らず、暗号化されていない書庫の内部 CRC を検査するには `verify --deep` を使います。
+Use `--verification full` to decompress the usual search candidates. Use `verify --deep` to check internal CRCs across unencrypted archives, including those outside the candidate list.
 
-一覧は UTF-8（BOM なし）の CSV で、行末は CRLF です。`--format list` も CSV を出力します。カンマや二重引用符を含む列は二重引用符で囲み、列内の二重引用符は重ねます。パス内のバックスラッシュ・タブ・改行・復帰は順に `\\`・`\t`・`\n`・`\r` と表示します。UTF-8 に変換できないバイトは `\xNN`（16 進数）で表します。対象が 0 件でも見出しを出力します。`--stats` の `results` は見出しを除いた行数です。`--interactive` や、実際に変更する `--auto` とは併用できません。警告や計画の説明は標準エラーに出ます。
+The CSV file uses UTF-8 without a byte order mark and CRLF line endings. `--format list` also produces CSV. Fields that contain commas or double quotes appear in double quotes. Each double quote inside a field appears twice. In paths, zipdupes displays backslashes, tabs, line feeds, and carriage returns as `\\`, `\t`, `\n`, and `\r`, respectively. It represents invalid UTF-8 bytes as `\xNN` in hexadecimal.
 
-### 対話操作
+The header appears even when there are no results. The `results` count in `--stats` excludes the header. CSV output is incompatible with `--interactive` and with `--auto` when it makes changes. Warnings and plan details go to standard error.
 
-矢印と PageUp・PageDown で移動します。閉じた見出しにも移動できます。角括弧の左右のキーで横にスクロールします。Tab でグループを開閉し、s で並べ替えます。/ で検索し、n と N で次と前の一致に移動します。Space は個別選択、a は安全な候補の一括切り替えです。初期状態では安全な候補を選択済みです。
+### Interactive controls
 
-d で削除、h でリンク、v で隔離を選びます。切り替えても当初の計画にない候補は追加しません。Enter で確認してから y または Enter で決定します。Esc で戻り、一覧の q で中止します。部分重複には固有ファイルの一覧を確認後、書庫ごとに DELETE と入力します。
+Use the arrow keys, `PageUp`, and `PageDown` to navigate, including to collapsed group headings. Scroll horizontally with `[` and `]`. Press `Tab` to expand or collapse a group and `s` to sort. Press `/` to search, `n` for the next match, and `N` for the previous match. All safe candidates start selected. Press `Space` to toggle one selection or `a` to toggle all safe candidates.
 
-## 保存した計画を表示する
+Press `d` to delete, `h` to create hard links, or `v` to quarantine. Switching actions never adds candidates outside the original plan. Press `Enter` to review the changes, then `y` or `Enter` to confirm. Press `Esc` to go back or `q` in the list to cancel. For partial matches, review the list of unique files and type `DELETE` for each archive.
 
-`zipdupes show [--db PATH] [--format text|csv]` は、予行と同じ DB から未実行の操作だけを読み出します。書庫の再検証はしません。対象が 0 件の予行も保存されます。`show` は計画が 0 件であることを表示し、`show --format csv` は見出しだけを出力します。どちらも正常終了します。保存した計画がなければエラーになります。
+## View a saved plan
 
-- `text`（既定）では、計画の作成日時（UTC）と操作の種類を表示します。入力ディレクトリごとに変更対象か保護対象かを示し、変更する書庫と残す書庫を一覧にします。残りの件数と削減見込み容量（論理・物理）も表示します。分割して実行しても作成日時は変わりません。計画に日時の記録がない場合は、作成日時が不明と表示します。
-- `csv` では、[予行と同じ 5 列](#一覧を保存する)だけを出力します。作成日時や集計は含みません。
+`zipdupes show [--db PATH] [--format text|csv]` reads only pending operations from the database you used for the dry run. It skips archive verification. If the dry run found no targets, `show` reports zero operations and `show --format csv` prints only the header. Both commands succeed. If the database holds no plan, `show` returns an error.
 
-## 保存した計画を実行する
+- `text` is the default. It shows the creation time in UTC and the action. It marks each input directory as modifiable or protected and lists the targets and archives to keep. The summary shows the pending count and estimated savings in logical and physical bytes. The creation time stays the same across batches. Plans without a timestamp show an unknown creation time.
+- `csv` writes only the [five dry-run columns](#save-a-csv-report). It omits the creation time and totals.
 
-書庫の削除で空になったフォルダーも削除するには `zipdupes apply --remove-empty-dirs` を実行します。`find --action delete` の自動実行と対話操作でも指定できます。親を順にたどり、中身が残るフォルダーか入力ルートに着いたら止まります。もともと空だった別のフォルダーは残します。隔離とハードリンク置換は対象外です。
+## Apply a saved plan
 
-予行ではフォルダーを削除せず、この指定も計画に保存しません。`apply` は CSV で対象を絞る場合も含め、実行時の設定とオプションを使います。今回だけフォルダーを残すには `--remove-empty-dirs=false` を指定します。
+Use `zipdupes apply --remove-empty-dirs` to remove directories emptied by a deletion. The same option works with `find --action delete` in automatic and interactive mode. zipdupes stops at a nonempty directory or an input root. It skips unrelated empty directories, quarantine moves and hard link replacements.
 
-`zipdupes apply [--db PATH] [--csv PATH] [--dry-run] [--remove-empty-dirs]` は、`find --dry-run` と同じ DB に残る操作を再検証します。自分で管理する DB だけを使ってください。`--csv` を省くと**残りの全件**が対象です。`--dry-run` を省くと確認なしで実行します。
+A dry run leaves directories intact and does not store this option in the plan. `apply` uses the settings and options in effect when you run it, including with `--csv`. Use `--remove-empty-dirs=false` to keep directories for one run.
 
-計画が 0 件の場合、`apply --dry-run` は 0 件と表示して正常終了します。`apply` は実行対象がないことをエラーで知らせ、計画を残します。
+`zipdupes apply [--db PATH] [--csv PATH] [--dry-run] [--remove-empty-dirs]` rechecks the pending operations in the same database you used for `find --dry-run`. Use only a database you control. Without `--csv`, the command selects **all pending operations**. Without `--dry-run`, it makes the changes without prompting.
 
-DB に保存できる計画は 1 件です。`find` に `--dry-run`・`--auto`・`--interactive` のいずれかを指定すると、DB を開いた時点で前の計画を破棄します。新しい処理が失敗した場合や対象が 0 件の場合も、前の計画は使えません。通常検索では計画を保持します。対話での確認が必要な操作（`PARTIAL`・`UNION_SUBSET`）を含む予行では計画を保存しません。
+For an empty plan, `apply --dry-run` reports zero operations and succeeds. `apply` returns an error because there is nothing to execute and keeps the plan.
 
-- `apply --dry-run` は対象を再検証し、計画を保持します。
-- `apply --csv PATH` は[削除計画の 5 列の CSV](usage.md#csv-で削除対象を選ぶ) だけを受け付けます。予行または `show --format csv` で出力してください。見出しと 1 行以上のデータを残してください。行の削除と並べ替えができます。削除は CSV の行順に進みます。各行は DB に残る削除予定と 5 列すべてが一致する必要があります。解析エラー・見出しの誤り・データ行なし・対象の重複・値の不一致のいずれかがあれば、書庫を削除する前に CSV 全体を拒否します。計画は残るので CSV を修正して再試行できます。
-- 本実行では書庫の再検証前に計画を破棄します。成功すると選ばなかった操作だけを DB に保存し直します。再検証や実行に失敗すると計画は残りません。途中まで変更が済んでいる場合があるため、書庫を確認してから `find --dry-run` をやり直してください。
+Each database holds one plan. When `find` opens the database with `--dry-run`, `--auto`, or `--interactive`, it discards the previous plan. You cannot use the old plan even if the new run fails or finds no targets. A regular search leaves it intact. A dry run that includes an operation requiring interactive confirmation (`PARTIAL` or `UNION_SUBSET`) saves no plan.
 
-## 索引と検証
+- `apply --dry-run` rechecks the selection and keeps the plan.
+- `apply --csv PATH` accepts only a [five-column deletion CSV](usage.md#select-deletions-by-csv) from a dry run or `show --format csv`. Keep the header and at least one data row. You can remove or reorder rows. zipdupes deletes archives in CSV order. All five fields must match a pending deletion. A parse error, incorrect header, empty selection, duplicate target, or unmatched value stops the entire batch before deletion. The plan remains available while you correct the CSV.
+- Unless you specify `--dry-run`, zipdupes clears the plan before rechecking the archives. On success, it saves only the operations you skipped. If verification or execution fails, no plan remains. Earlier changes can remain in place. Check the archives and run `find --dry-run` again.
 
-- `scan A [B ...]` は最新の解析結果を保存します。
-- `baseline accept A [B ...]` は現在読める有効な書庫の全体ハッシュを基準に登録します。消失した書庫の基準は残ります。
-- `verify A [B ...]` は全体を読み直します。`--deep` では内部 CRC も検証します。UNCHANGED は全体一致、MODIFIED は変更、MISSING は登録したパスにファイルがない状態です。NEW は未登録、CORRUPTED は解析・整合性エラー、UNVERIFIED は検証不能です。未対応形式でも解析エラーになります。通常の UNCHANGED では内部の健全性を保証しません。
-- `db stats` は実体数・パス数・エントリ数などを JSON で表示します。`db prune` は消失を確認したパスと参照のない実体を整理し、削除した行数を返します。
+## Indexing and verification
 
-find・scan・verify・baseline accept は `--extensionless`（別名 `--detect-extensionless`）で拡張子のない ZIP も探します。`--hash-all` は全体ハッシュの計算対象を全件に広げます。`--rehash` はキャッシュを使用しません。verify と baseline accept は常に全件の全体ハッシュを再計算します。
+- `scan A [B ...]` saves the latest scan results.
+- `baseline accept A [B ...]` records a whole-file hash for every valid archive it can currently read. It retains baselines for missing archives.
+- `verify A [B ...]` rereads each archive in full. Add `--deep` to check entry CRCs as well. `UNCHANGED` means the whole-file hash matches, `MODIFIED` indicates a change, and `MISSING` means zipdupes found no file at the recorded path. `NEW` means the archive has no baseline. `CORRUPTED` indicates a parsing or integrity error. Unsupported formats also cause parsing errors. `UNVERIFIED` means verification could not complete. Without `--deep`, `UNCHANGED` does not guarantee the integrity of individual entries.
+- `db stats` reports counts of distinct files, paths, entries, and other statistics in JSON. `db prune` removes paths it confirms are missing and file records with no remaining references. It returns the number of rows it removed.
 
-共通の `--db PATH` はローカルの索引を指定します。`find` に限り `--no-db` で索引をメモリ上だけに置けます。その場合は計画・履歴・中断時の復旧情報が残りません。`--threads N` は正整数で既定は利用可能な CPU 数と 8 の小さい方です。`--stats` は走査後に標準エラーへ STATS と統計 JSON を出力します。`-h`・`--help` でヘルプ、`-V`・`--version` で版を表示します。
+With `find`, `scan`, `verify`, and `baseline accept`, use `--extensionless` (alias `--detect-extensionless`) to include ZIP files without extensions. `--hash-all` computes whole-file hashes for all archives. `--rehash` bypasses the cache. Both `verify` and `baseline accept` always recompute all whole-file hashes.
 
-## データ形式
+Use `--db PATH` to specify the local index. Only `find` accepts `--no-db`. It keeps the index in memory and saves no plan, history, or recovery data.
 
-検索の各 JSON オブジェクトは以下のフィールドを持ちます。パスは表示用で、変換できない文字を置換します。削除スクリプトの入力には使わないでください。
+`--threads N` accepts a positive integer. The default is the number of available CPUs or 8, whichever is smaller. After the scan, `--stats` writes `STATS` followed by JSON statistics to standard error. Use `-h` or `--help` for help and `-V` or `--version` for the version.
 
-| フィールド | 型と意味 |
+## Data formats
+
+Each JSON search result contains the fields below. Paths are for display only. zipdupes replaces characters it cannot convert. Do not use these paths as input to deletion scripts.
+
+| Field | Type and meaning |
 |---|---|
-| kind | [分類](usage.md#結果の読み方) の文字列 |
-| left, right | パス文字列。SUBSET の left が含まれる側 |
-| others | UNION_SUBSET で内容を補う書庫のパス配列。先頭は right。他は空配列 |
-| candidate | 真なら CRC とサイズに基づく候補 |
-| metrics | left・right・common・left_only・right_only は件数。common_bytes・left_bytes・right_bytes は共通・左固有・右固有の展開後バイト数。left_ratio・right_ratio・jaccard は 0～1 |
+| `kind` | A string that identifies the [match type](usage.md#reading-the-results). |
+| `left`, `right` | Path strings. For `SUBSET`, `right` contains all entries in `left`. |
+| `others` | For `UNION_SUBSET`, an array of paths to the archives to keep, starting with `right`. Otherwise, an empty array. |
+| `candidate` | A boolean. A value of `true` indicates a candidate match based on CRC and size. |
+| `metrics` | `left`, `right`, `common`, `left_only`, and `right_only` are entry counts. `common_bytes`, `left_bytes`, and `right_bytes` count uncompressed bytes in common entries, entries unique to the left, and entries unique to the right, respectively. `left_ratio`, `right_ratio`, and `jaccard` range from 0 to 1. |
 
-検索結果・CSV・`show` の出力は標準出力に送ります。進捗・警告・実行時や予行時の計画の説明・診断は標準エラーに送ります。終了コードは正常終了 0、実行エラー 1 です。引数の解析エラーでは 2、割り込みを検知した場合は 130 です。検証結果が MODIFIED でも照合自体が完了すれば 0 です。自動化では結果と警告も確認します。
+Search results, CSV reports, and `show` output go to standard output. Progress updates, warnings, plan details during dry runs and execution, and diagnostics go to standard error. The exit code is 0 on success, 1 for an execution error, 2 for an argument parsing error, and 130 when zipdupes detects an interrupt. A completed verification returns 0 even if it reports `MODIFIED`. Check the results and warnings in automated workflows.
 
-## 統計の読み方
+## Reading the statistics
 
-`db stats` の JSON の値は整数です。files は実体数、entries は内部ファイル数です。paths はパス数、path_roots はパスと入力ルートの対応数です。with_hash は全体ハッシュのある実体数、with_strong は強ハッシュのある内部ファイル数です。encrypted と invalid は暗号化・解析失敗の実体数、user_version はスキーマ版です。
+All values in the JSON output of `db stats` are integers. `files` counts distinct files and `entries` counts files inside archives. `paths` counts paths and `path_roots` counts associations between paths and input roots. `with_hash` counts distinct files with a whole-file hash. `with_strong` counts entries with a strong hash. `encrypted` counts distinct encrypted files and `invalid` counts distinct files that zipdupes could not parse. `user_version` is the schema version.
 
-`--stats` の paths は今回のパス数、cache_hits はキャッシュを使った実体数、warnings は初期走査と展開検証で出た警告の合計です。candidates は絞り込み前の候補ペア数、results は出力件数です。hashes は書庫と展開後ファイルのハッシュ計算回数、expanded は展開した項目数です。hash_bytes は全体ハッシュの読取バイト数、zip_bytes は ZIP 解析と展開の読取バイト数です。verify・scan・baseline accept では比較を行わないため candidates と results は 0 です。
+In the output of `--stats`, `paths` counts paths in the current scan. `cache_hits` counts distinct files for which zipdupes used the cache. `warnings` counts warnings during the initial scan and verification of decompressed contents. `candidates` counts candidate pairs before filtering, and `results` counts output records.
+
+`hashes` counts hash calculations for archives and decompressed files. `expanded` counts entries that zipdupes decompressed. `hash_bytes` counts bytes read to compute whole-file hashes. `zip_bytes` counts bytes read to parse and decompress ZIP files. For `verify`, `scan`, and `baseline accept`, both `candidates` and `results` are 0 because these commands skip comparisons.

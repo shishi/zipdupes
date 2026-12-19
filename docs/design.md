@@ -1,85 +1,85 @@
-# 設計と保証範囲
+# Design and guarantees
 
-[English](design.en.md)
+[日本語](design.ja.md)
 
-## 走査と比較
+## Scanning and comparison
 
-main がコマンドと処理順を決めます。scan は入力ルートを正規化し、入れ子を含む所属をパスごとに保持します。os は Linux のデバイス・inode、Windows のボリュームと File ID で実体をまとめます。シンボリックリンクと再解析ポイントを除きます。読めない書庫は警告して除外します。
+`main` selects the command and the order of operations. `scan` normalizes the input roots and records every root that contains each path, including nested roots. `os` groups paths that refer to the same underlying file. It uses the device and inode on Linux and the volume and file ID on Windows. The scan skips symbolic links and reparse points. If zipdupes cannot read an archive, it issues a warning and skips that archive.
 
-通常検索では同じサイズの実体に全体ハッシュを計算します。`--modify-from` を指定すると、変更可能な書庫があるサイズだけが対象になります。`--hash-all` では全件です。archive は BLAKE3 を 64 KiB ずつ計算し、同じハッシュの実体で解析結果を共有します。
+By default, zipdupes computes whole-file hashes for files that share a size with another file. With `--modify-from`, it considers only size groups that contain an archive it can modify. With `--hash-all`, it hashes every file. The `archive` module computes BLAKE3 hashes in 64 KiB chunks and shares parse results across files with the same hash.
 
-ZIP64 と同名エントリを扱うため、中央ディレクトリを順に読みます。件数と長さが終端レコードと一致しない場合、データを含むディレクトリや種別が矛盾する項目を検出した場合は変更しません。0 バイトの通常ファイルも数えます。入れ子の ZIP は 1 ファイルです。暗号化書庫は全体一致に限定します。
+To support ZIP64 and duplicate entry names, the parser reads the central directory in order. If the entry count or length disagrees with the end record, zipdupes leaves the archive unchanged. The same rule applies to directory entries with data and entries with conflicting type information. Regular files count even when they contain 0 bytes. A nested ZIP counts as one file. Encrypted archives qualify only for whole-file matches.
 
-compare は CRC32 と展開後サイズの組ごとに書庫番号を列挙し、書庫別に出現数を持ちます。候補ごとに少ない方の回数を共通数として足します。`--ignore-multiplicity` を指定すると、検索結果では各回数を 1 にします。変更計画では出現回数も照合します。共通数が両側の総数と等しければ内容一致、片側だけと等しければ包含です。複数書庫の包含には実体ごとに 1 パスだけを使います。最小の組み合わせは探索しません。
+For each combination of CRC32 and uncompressed size, `compare` lists the archive IDs and counts occurrences in each archive. For each candidate pair, it sums the smaller count for each key to get the number of shared entries. With `--ignore-multiplicity`, search results count each key present in an archive once. Plans for changes still compare the number of occurrences. If the shared count equals both totals, the archives have the same contents. If it equals only one total, the other archive contains that archive's contents. When checking containment across multiple archives, zipdupes uses one path per underlying file. It does not search for the smallest combination of archives.
 
-エントリ数を E、各キーの出現書庫数を d、起点ごとの比較相手の数を k とします。索引構築は平均 O(E) です。比較の起点を変更可能な書庫に限り、保護された書庫も比較相手として索引に残します。各キーを持つ d 件のうち、起点が m 件なら候補は最大 m(d−m) + m(m−1)/2 組です。指定がない場合は m = d です。
+Let E be the total number of entries, d the number of archives containing a given key, and k the number of candidates for the current archive. Building the index takes O(E) time on average. Only archives that zipdupes can modify start comparisons. Protected archives remain in the index as potential matches. If m of the d archives can start comparisons, the key yields at most m(d−m) + m(m−1)/2 candidate pairs. Without a restriction, m = d.
 
-起点ごとに索引から共通件数と共通バイト数を比較相手別に集計します。各書庫の合計から共通分を引くと、片方だけにあるファイルの件数とバイト数が分かります。出力順を保つため、比較相手の番号を O(k log k) で並べ替えます。頻出キーも捨てません。通常の検索では解析結果と索引、書庫数に比例する集計領域をメモリに持ち、全結果を順次出力します。共通の表紙があると出力量は二次になります。複数書庫の包含は、内容を補う書庫の一覧にもメモリを使います。
+For each starting archive, zipdupes sums shared entry counts and bytes per candidate directly from the index. It subtracts these sums from each archive's totals to find the counts and bytes unique to each side. Sorting candidate IDs takes O(k log k) time and preserves output order. The index retains even the most frequent keys. A normal search keeps the parse results, the index, and a reusable array with one slot per archive in memory. It streams results as it finds them. If every archive contains the same cover image, output grows quadratically. Checking containment across multiple archives also requires memory for the list of archives to keep.
 
-候補検索は展開しません。厳密照合は展開しながらサイズ、CRC32、BLAKE3 を検証します。ファイル全体をメモリや一時ファイルに展開しません。1 書庫の上限は 100 万エントリで、名前の合計は 64 MiB までです。厳密照合では 1 ファイル 4 GiB、合計 8 GiB を上限とします。全索引のメモリ使用量には固定上限がありません。並列度は同時に読む書庫数を制限します。
+Candidate searches do not decompress entries. Full verification checks the size, CRC32, and BLAKE3 hash as it decompresses each entry. It never needs to store the entire decompressed file in memory or in a temporary file. Each archive can contain up to 1 million entries with a combined name length of up to 64 MiB. Full verification limits uncompressed data to 4 GiB per file and 8 GiB per archive. The index as a whole has no fixed memory limit. The concurrency setting limits how many archives zipdupes reads at once.
 
-## 設定
+## Settings
 
-zipdupes は DB を開く前に[ユーザー設定](cli.md#設定)を読みます。検索するフォルダーに置かれた設定で索引の場所や残す書庫の優先順が変わらないよう、作業ディレクトリから設定を自動では読みません。
+zipdupes loads [user settings](cli.md#settings) before opening the database. It does not read settings from the current directory. A settings file in a folder you search therefore cannot change the index location or which archive zipdupes keeps.
 
-## 索引と履歴
+## Index and history
 
-### 索引 DB の保存先と `apply` の実行対象
+### Index database location and what `apply` runs
 
-`--db` も `database.path` も指定しない場合、検索するフォルダーにかかわらず次の SQLite ファイルを使います。
+Unless you specify `--db` or set `database.path`, zipdupes uses the same SQLite file regardless of which folders you search.
 
-| 環境 | 既定の保存先 |
+| Environment | Default path |
 |---|---|
-| Linux（`XDG_DATA_HOME` を設定済み） | `$XDG_DATA_HOME/zipdupes/index.sqlite3` |
-| Linux（`XDG_DATA_HOME` が未設定） | `~/.local/share/zipdupes/index.sqlite3` |
+| Linux with `XDG_DATA_HOME` set | `$XDG_DATA_HOME/zipdupes/index.sqlite3` |
+| Linux with `XDG_DATA_HOME` unset | `~/.local/share/zipdupes/index.sqlite3` |
 | Windows | `%LOCALAPPDATA%\zipdupes\index.sqlite3` |
 
-通常検索は索引を更新し、保存済みの計画をそのまま残します。`find --dry-run` は検証済みの計画も同じ DB に保存します。対象が 0 件でも空の計画を保存するので、`show` で予行の結果を確認できます。対話での確認が必要な操作を含む場合は、計画を保存しません。`--format csv` で一覧を出力しても保存先は変わりません。`find --no-db` では索引も計画もディスクに残りません。
+A normal search updates the index and leaves any saved plan intact. `find --dry-run` also saves the verified plan in the same database, even when you export the list with `--format csv`. If there are no targets, it saves an empty plan so `show` can report the result. It saves no plan if any operation requires interactive confirmation. With `find --no-db`, zipdupes keeps the index and plan in memory only.
 
-**`zipdupes apply` は `database.path` の DB（空欄なら既定の DB）から計画を読み、残りの全件を確認なしで実行します。** CSV は読みません。予行で `--db PATH` を指定した場合は、`show` と `apply` でも同じファイルを指定してください。実行前に `zipdupes show` で対象を確認できます。
+**With no arguments, `zipdupes apply` reads the plan from the database at `database.path` and runs all remaining operations without prompting.** If that setting is empty, it uses the default database. It does not read a CSV file. If you used `--db PATH` for the dry run, specify the same file for `show` and `apply`. Use `zipdupes show` to check the targets before you proceed.
 
-`apply --csv PATH` は DB の削除計画から CSV に記載した行だけを選びます。変更可能な範囲と照合用のハッシュは DB から読み取るため、保存した計画がなければ CSV があっても実行できません。
+`apply --csv PATH` selects only the rows in the CSV file from the saved deletion plan. zipdupes reads the writable roots and verification hashes from the database, so a CSV file alone cannot replace a missing plan.
 
-### SQLite の構成と履歴
+### SQLite schema and history
 
-db の SQLite スキーマは user_version で管理します。初期化はバージョン 0 から 1 へのトランザクションです。未知の版を拒否します。通常は DB に隣接する lock ファイルに排他ロックを取ります。`show` は DB を読み取り専用で開き、lock ファイルがあれば共有ロックを取ります。ロックが競合すると停止します。書き込みには WAL を使用します。ネットワーク上の DB はロックを保証できないため、ローカルに配置します。
+The `db` module tracks the SQLite schema version in `user_version`. Initialization upgrades version 0 to version 1 in a single transaction. The module rejects unknown versions. Most commands take an exclusive lock on a file next to the database. `show` opens the database for reading only and takes a shared lock if the lock file exists. A lock conflict stops the command. Writes use write-ahead logging (WAL). Keep the database on local storage because network storage may not guarantee locking.
 
-| 関係 | 記録する事実 |
+| Tables | Data |
 |---|---|
-| paths, path_roots | OS 固有のパス・実体・最終確認日時・観測した入力ルート |
-| files, file_hashes | 実体ごとのサイズ・更新時刻・変更時刻と計算済み全体ハッシュ |
-| contents, content_invalid | 解析状態とエラー |
-| entries, entry_strong | 通常ファイルの連番・表示名・CRC32・展開後サイズと計算済み強ハッシュ |
-| scans | 走査開始日時・範囲・完了状態 |
-| baselines | パスごとに承認したハッシュ |
-| verifications, verification_errors | 照合日時・判定とエラー |
-| saved_plan | 計画の作成日時・入力ディレクトリ・変更を許可した範囲・未実行の操作 |
-| operations, destinations, pending_links | 操作日時・対象・実体・状態、保存先、一時リンク名 |
+| paths, path_roots | OS-specific path, file identity, last check time, and input roots where the scan found the path |
+| files, file_hashes | File size, modification time, change time, and any whole-file hash already computed |
+| contents, content_invalid | Parse status and errors |
+| entries, entry_strong | Sequence number, display name, CRC32, uncompressed size, and any strong hash already computed for each regular file |
+| scans | Scan start time, scope, and completion status |
+| baselines | Approved hash for each path |
+| verifications, verification_errors | Verification time, result, and errors |
+| saved_plan | Plan creation time, input directories, writable roots, and pending operations |
+| operations, destinations, pending_links | Operation time, target, file identity, status, destinations, and temporary link names |
 
-`history::init` は既存の DB にも `saved_plan` を追加し、`user_version` を 1 に保ちます。各 DB に保存できる計画は 1 件です。`find` に `--dry-run`・`--auto`・`--interactive` のいずれかを指定すると、走査前にその DB に保存済みの計画を破棄します。
+`history::init` adds `saved_plan` to existing databases and keeps `user_version` at 1. Each database holds at most one plan. When you run `find` with `--dry-run`, `--auto`, or `--interactive`, zipdupes discards the previous plan in that database before scanning.
 
-走査開始時に `scans` に `started` を記録します。必要な展開検証まで走査が終わると、警告があれば `partial`、なければ `complete` に更新します。走査や展開検証に失敗した場合や中断した場合は `started` のまま残ります。その後の計画保存やファイル操作の成否は走査状態に影響しません。
+At the start of a scan, zipdupes records `started` in `scans`. Once the scan and any required decompression checks finish, it records `partial` if there were warnings or `complete` otherwise. If the scan or a decompression check fails or stops early, the status remains `started`. Saving the plan and running file operations have no effect on the scan status, even if those steps fail.
 
-実体 ID・サイズ・更新時刻・変更時刻が一致すれば前回の結果を使います。改名やリンク追加で変更時刻が変わった場合も読み直します。実体 ID を取得できない書庫は毎回読み直し、変更・合算・基準登録から外します。通常検索は検証基準に書き込みません。verify は現在の実データを読み、過去の基準と比較します。初回の `db prune` で `paths.file_id` に索引を作り、各実体に残っているパスを調べます。基準や操作履歴は保持します。
+zipdupes reuses a previous result when the file ID, size, modification time, and change time all match. It rereads the file if a rename or a new link changes the change time. If zipdupes cannot obtain a file ID, it rereads the archive on every scan. It excludes that archive from changes, combined containment checks, and baseline registration. Normal searches leave verification baselines unchanged. The `verify` command reads the current file data and compares it with the recorded baseline. The first `db prune` creates an index on `paths.file_id` to look up remaining paths for each file. The command preserves baselines and operation history.
 
-Linux の SMB 共有では、クライアントが同じパスに新しい inode 番号を割り当てることがあります。同じデバイスでリンク数が 1 のまま、サイズ・更新時刻・変更時刻・割当量が一致する場合に限り、パスを確認して書庫を読み直します。全体ハッシュがあればそれを照合し、なければ前回と同じ精度で内部ファイルの一覧を照合します。候補の比較だけで削除を許可することはありません。
+On Linux, an SMB client may assign a new inode number to the same path. In that case, zipdupes checks the path and rereads the archive only if the device remains the same and the link count stays at 1. The size, modification time, change time, and allocated space must also match. If a previous whole-file hash exists, zipdupes checks it. Otherwise, it compares the entry list at the previous verification level. A candidate match alone never authorizes deletion.
 
-保存した計画の事前検査では、変更対象と残す書庫のそれぞれで、番号が変わった場合に計画内の全体ハッシュと照合します。再検証中に属性が変わった場合や、事前検査後に番号が変わった場合は操作を中止します。
+When checking a saved plan before execution, zipdupes checks both the files to change and the files to keep. If an inode number has changed, it compares the file's whole-file hash with the hash in the plan. It cancels the operation if attributes change during verification or if the inode number changes after the preflight check.
 
-## 変更と復旧
+## File operations and recovery
 
-planner は内容一致を保存優先順位で方向付け、真の包含は小さい側から大きい側に向けます。保護側からは辺を出しません。優先順位と包含の方向が決まるため循環せず、辺をたどった終点が最終的に残す書庫です。全候補を比較し終えてから execute に渡します。対話画面ではパスごとに選択を共有します。
+For archives with identical contents, `planner` directs each edge toward the archive with higher retention priority. For strict containment, the edge points from the smaller collection of entries to the larger one. Protected archives have no outgoing edges. These rules prevent cycles, so following the edges leads to the final archive to keep. The planner passes the plan to `execute` after comparing all candidates. In interactive mode, every occurrence of a path shares the same selection.
 
-execute は計画全体で対象の重複、所属ルートの違反、残す書庫との重なりを拒否します。操作直前に双方のパス・実体・更新情報を確認し、書庫全体の BLAKE3 を毎回計算して計画と照合します。部分重複で固有の内容を捨てるには個別の追加確認が必要です。保存した計画にこの承認を持ち越せません。
+The `execute` module checks the entire plan for duplicate targets, violations of input root restrictions, and overlap between targets and archives to keep. It rejects plans with any of these conflicts. Immediately before each operation, it checks both paths, file identities and metadata. It recomputes both whole-file BLAKE3 hashes and compares them with the plan. Discarding unique content in a partial match requires separate confirmation for each archive. Saving a plan does not preserve that approval.
 
-計画作成時には、暗号化されていない候補の中身を展開して検証します。完全一致では双方の全体ハッシュが検証済みの同じ値に一致すれば、操作時の再展開を省きます。それ以外では展開後のハッシュとサイズの組を出現回数まで照合します。同じ書庫を残す側に繰り返し使う場合は、全体ハッシュを照合した上で、今回の実行中に検証した組の一覧を最後の使用まで保持します。
+When building a plan, zipdupes decompresses and checks unencrypted candidates. For exact matches, it skips decompression during execution if both whole-file hashes match the same verified value. For other matches, it compares the counts of each pair of uncompressed size and entry hash. If several operations share an archive to keep, zipdupes retains its verified entry hashes and sizes until the last use in that run. Each use still requires a fresh whole-file hash check.
 
-Linux は所有者・グループ・モード・拡張属性、Windows は所有者・DACL と名前付きストリームを確認します。ハードリンク置換では変更を許す入力ルートを 1 つに限定し、同じ親ディレクトリ内で残す書庫を選びます。変更対象と同じディレクトリに一時リンクを作り、実体が残す書庫と等しいことを確認して rename で置換します。失敗時に削除へ切り替えません。隔離は上書きしないハードリンクを作り、実体確認後に元の名前を外します。
+On Linux, zipdupes checks the owner, group, mode, and extended attributes. On Windows, it checks the owner, DACL, and named streams. Hard link replacement requires one writable input root. The planner chooses an archive to keep in the same directory as the target. To replace a target, zipdupes creates a temporary link in the target directory and verifies that the link points to the same file as the archive to keep. It then replaces the target with `rename`. If replacement fails, zipdupes never falls back to deletion. To quarantine a file, zipdupes creates a hard link without overwriting any existing file. It verifies the file identity before removing the original name.
 
-DB に操作予定を記録してからファイルを変更し、その後のトランザクションで完了を記録します。次に `show` 以外のコマンドで DB を開くと、history が未完了の実体を調べ、操作を再実行せず結果を記録します。残った一時リンクは場所・名前・実体が一致し、残す書庫もその実体を保持している場合だけ回収します。状態が不明な場合、隔離では元のパスと隔離先を点検してください。ハードリンク置換では対象と残す書庫を点検してください。
+zipdupes records each planned operation in the database before changing files. A subsequent transaction records completion. The next time a command other than `show` opens the database, `history` checks file identities for unfinished operations and records the outcomes without repeating the operations. It removes a leftover temporary link only if the location, name, and file identity match and the archive to keep still refers to that file. If the state is unclear after a quarantine, inspect the original path and the quarantine path. After a hard link replacement, inspect the target and the archive to keep.
 
-個々の置換は OS の原子的な名前変更に依存します。検証直後の外部からの書き換えや、複数操作・DB をまたぐ原子性は保証できません。隔離の途中で停止すると両方の名前が残ることがあります。論理サイズと割当量は最後のリンクを失う場合だけ数えます。圧縮・共有ブロック・スナップショットがある場合、実際の空き容量とは異なります。
+Each replacement relies on the operating system's atomic rename. zipdupes cannot prevent another process from writing to a file immediately after verification. It cannot guarantee atomicity across multiple operations or across the file system and the database. An interruption during quarantine may leave both names in place. Space estimates count logical size and allocated space only when a file loses its last link. Compression, shared blocks, and snapshots may cause actual free space to differ.
 
-## ライセンス
+## License
 
-再配布と改変を許し、単一バイナリの配布条件を簡潔に保つため MIT を採用しています。依存ライブラリのライセンスは個別に適用されます。
+zipdupes uses the MIT license because it allows redistribution and modification and keeps the terms for distributing a single binary short. Each dependency retains its own license.

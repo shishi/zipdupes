@@ -1,105 +1,113 @@
 # zipdupes
 
-[English](README.en.md)
+[日本語](README.ja.md)
 
-zipdupes は、ZIP・CBZ 書庫の重複を中身で見つけて整理するコマンドラインツールです。ファイル名や圧縮方式が違っても、同じ内容の書庫や、別の書庫にすべて含まれる書庫を探せます。指定したフォルダーは、サブフォルダーまで検索します。
+zipdupes is a command-line tool that finds and cleans up duplicate ZIP and CBZ archives by comparing their contents. It finds archives with the same contents, and archives whose files are all in another archive, even when names or compression methods differ. It also searches subfolders.
 
-## 特徴
+## What sets it apart
 
-- **中身で比較します。** 書庫の名前や圧縮方式が違っていても構いません。書庫内のファイル名と格納順の違いも無視します。
-- **包含も見つけます。** 完全な重複のほか、別の書庫に中身がすべて含まれる書庫と、一部だけが共通する書庫を[分類して表示](docs/usage.md#結果の読み方)します。通常の検索では、書庫全体が一致する組を除き、CRC32 とサイズによる候補を表示します。`--verification full` を付けると、中身を展開して確かめます。
-- **操作の前に検証します。** 削除や置換の直前に、対象と残す書庫を読み直してハッシュを照合します。予行の後に書庫が変わっていれば中止します。
-- **変更するフォルダーを限定できます。** `--modify-from` で指定したフォルダーの書庫だけを変更し、ほかの入力フォルダーの書庫は残します。サブフォルダーも変更の対象ですが、`--modify-from` を付けずに別の入力として指定したサブフォルダーは保護します。
-- **予行した計画を後から実行できます。** 計画を確認してから全件を実行するか、CSV で選んだ書庫だけを削除できます。
-- **削除以外の整理もできます。** 別フォルダーへの隔離と、同じフォルダー内でのハードリンク置換を選べます。[ハードリンク置換](docs/cli.md#同じフォルダー内の書庫をハードリンクに置き換える)の対象は、既定では書庫全体が一致する組だけです。内容だけが一致する組も置き換えるには `--allow-equivalent-hardlinks` を付けます。端末の一覧で 1 件ずつ選ぶ[対話操作](docs/cli.md#対話操作)もあります。
-- **索引を再利用します。** 2 回目以降の検索では、変わっていない書庫の解析結果を索引 DB から使います。
-- **書庫の変化を点検できます。** 登録した基準と照合し、変更・消失・破損を[調べられます](docs/usage.md#索引と整合性の点検)。
+Duplicate file finders usually compare whole files, so they miss ZIP files that hold the same contents but were compressed differently. zipdupes is built for archives.
 
-検索結果は text・JSON・JSONL・CSV で出力できます。画面の表示は英語と日本語に対応しています。CSV の見出しは表示言語にかかわらず日本語です。対応する ZIP の形式と制限は[利用ガイド](docs/usage.md#制限とトラブルシューティング)をご覧ください。
+- It looks inside, so it matches archives with the same contents even when the ZIP files themselves differ.
+- It finds archives that you no longer need because another archive contains everything in them.
+- It covers the whole cleanup: search, review a saved plan, recheck, and then delete, quarantine, or hard link.
 
-## インストール
+## Features
 
-Linux（x86_64・ARM64）と Windows（x86_64）で動作します。
+- **Compares contents.** zipdupes ignores archive names, the file names inside archives, entry order, and compression methods.
+- **Finds subsets.** Besides full duplicates, it [reports](docs/usage.md#reading-the-results) archives that another archive fully contains and archives that share only some files. By default, results other than identical archives are candidates based on CRC32 and size. Add `--verification full` to decompress the files and confirm the matches.
+- **Verifies before it changes anything.** Right before each deletion or replacement, it rereads the target and the archive to keep and checks their hashes. It stops if an archive changed after the dry run.
+- **Limits changes to the folders you choose.** With `--modify-from`, zipdupes changes only archives in the folders you name and keeps archives in the other input folders. This includes their subfolders, except for a subfolder that you also pass as a separate input without `--modify-from`.
+- **Saves the dry run as a plan.** Review the plan, then apply all of it or delete only the archives you select in a CSV file.
+- **Offers alternatives to deletion.** You can move archives to a quarantine folder or replace duplicates in the same folder with hard links. By default, [hard link replacement](docs/cli.md#replace-duplicates-with-hard-links-within-each-directory) applies only when the whole archives are identical. Add `--allow-equivalent-hardlinks` to include archives that match only in content. The [interactive view](docs/cli.md#interactive-controls) lets you choose archives one by one.
+- **Reuses its index.** Later searches read the results for unchanged archives from the index database.
+- **Checks archives for changes.** Compare archives with a saved baseline to [find modified, missing, and corrupted files](docs/usage.md#index-and-integrity-checks).
 
-Linux で Nix を使う場合は、`nix-command` と `flakes` を有効にし、リポジトリ直下で次のコマンドを実行します。
+Search results are available as text, JSON, JSONL, and CSV. Messages are in English by default. Add `--lang ja` for Japanese. CSV headers are always in Japanese. See the [user guide](docs/usage.md#limitations-and-troubleshooting) for supported ZIP features and limits.
+
+## Installation
+
+zipdupes runs on Linux (x86_64 and ARM64) and Windows (x86_64).
+
+On Linux with Nix, enable `nix-command` and `flakes`, then run this command from the repository root.
 
 ```sh
 nix profile add .
 ```
 
-配布ファイルやソースから入れる方法は、[インストール手順](docs/usage.md#インストール)をご覧ください。
+To use a release binary or build from source, see the [installation instructions](docs/usage.md#installation).
 
-## 使い方
+## Usage
 
-`A` と `B` を調べたいフォルダーに置き換えてください。表示は既定で英語です。日本語にするには `--lang ja` を付けるか、[設定ファイル](docs/usage.md#設定を変更する)で指定します。
+Replace `A` and `B` with your folders.
 
-### 重複を探す
+### Find duplicates
 
-フォルダーは 1 つから指定できます。
+You can search one or more folders.
 
 ```sh
 zipdupes A B
 ```
 
-### 内容が一致する書庫や別の書庫に含まれる書庫を検索してすぐに削除する
+### Find and immediately delete duplicates and subsets
 
-次の 2 つの `find` コマンドでは、A 内と A・B 間で書庫を比較します。削除対象は A の書庫だけです。B 内だけの重複は調べません。残す書庫にほかのファイルがあっても、A の書庫の中身がすべて含まれていれば削除対象になります。
+The two `find` commands below compare archives within A and between A and B. zipdupes deletes only archives in A. zipdupes skips comparisons within B. An archive in A qualifies for deletion if the archive you keep contains all its files, even if it also contains additional files.
 
-**先にバックアップを取ってください。** `--auto` は検証を通った削除対象を確認なしで削除します。ごみ箱には移しません。削除対象を先に確認したい場合は、このコマンドを飛ばして次の予行（ドライラン）から始めてください。
+**Back up your archives first.** `--auto` deletes verified targets without prompting or using the trash. To review the plan first, skip this command and start with the dry run.
 
 ```sh
 zipdupes find A B --modify-from A --action delete --auto
 ```
 
-### 予行で削除対象を確認する
+### Preview deletions with a dry run
 
-`--dry-run` は書庫を変更せず、削除計画を索引 DB に保存します。対象が 0 件でも `zipdupes show` で結果を確認できます。削除対象と残す書庫を `zipdupes-deletions.csv` で確認してください。同名のファイルがあれば、シェルが上書きします。警告と集計は端末に表示されます。
+`--dry-run` leaves the archives untouched and saves the deletion plan in the index database. Use `zipdupes show` to check the result even when there are no targets. Review the archives to delete and keep in `zipdupes-deletions.csv`. The shell overwrites this file if it exists. Warnings and statistics appear in the terminal.
 
 ```sh
 zipdupes find A B --modify-from A --action delete --dry-run --format csv --stats > zipdupes-deletions.csv
 ```
 
-`zipdupes show --lang ja` は、保存した計画を次のように表示します。
+`zipdupes show` displays the saved plan like this.
 
 ```text
-作成日時: 2026-01-15 09:30:00 UTC
-操作: 削除
-入力（変更対象）: /data/A
-入力（保護）: /data/B
-計画 2 件、削減見込み 論理 15668 B / 物理 20480 B（保存時の情報・再検証なし）
-削除 /data/A/photos.zip  保存 /data/B/photos-renamed.zip  EQUIVALENT  15292 B
-削除 /data/A/vol1.zip  保存 /data/B/vol1-complete.zip  SUBSET  376 B
+Created: 2026-01-15 09:30:00 UTC
+Action: Delete
+Input (Modifiable): /data/A
+Input (Protected): /data/B
+Planned operations: 2. Estimated savings: 15668 B logical / 20480 B physical (saved data, before rechecking)
+Delete /data/A/photos.zip  Keep /data/B/photos-renamed.zip  EQUIVALENT  15292 B
+Delete /data/A/vol1.zip  Keep /data/B/vol1-complete.zip  SUBSET  376 B
 ```
 
-`EQUIVALENT` は内容の一致、`SUBSET` は包含を表します。`保存` の後が残す書庫です。
+`EQUIVALENT` means that the contents match. `SUBSET` means that the archive to keep contains every file in the target.
 
-### 保存した削除計画を実行する（apply）
+### Apply the saved deletion plan
 
-`zipdupes apply` は [設定に応じた索引 DB](docs/design.md#索引と履歴) に現在保存されている計画を使います。CSV は読みません。別のフォルダーで予行をやり直すと、前の計画は失われます。
+`zipdupes apply` uses the plan currently stored in the [configured index database](docs/design.md#index-and-history). It does not read the CSV file. A new dry run for another folder discards the previous plan.
 
-次のコマンドは書庫を削除せずに再検証します。表示された削除対象と残す書庫が、先ほどの予行で確認したものと一致するか確かめてください。
+The following command rechecks the archives without deleting them. Check that the archives to delete and keep match the ones you reviewed in the dry run.
 
 ```sh
 zipdupes apply --dry-run
 ```
 
-**実行前にバックアップを取ってください。** 次のコマンドは `--csv` を指定していないため、計画に残る全件を確認なしで削除します。ごみ箱には移しません。CSV を編集しただけでは削除対象を絞れません。
+**Back up your archives before you proceed.** Without `--csv`, the following command deletes all remaining targets in the plan without prompting or using the trash. Editing the CSV alone does not limit deletions.
 
 ```sh
 zipdupes apply
 ```
 
-## 文書
+## Documentation
 
-| 文書 | 内容 |
+| Document | Contents |
 |---|---|
-| [利用ガイド](docs/usage.md) | インストール・[結果の読み方](docs/usage.md#結果の読み方)と[注意点](docs/usage.md#削除や置換の前に)・[計画の確認](docs/usage.md#保存した計画を確認する)・[CSV での選択](docs/usage.md#csv-で削除対象を選ぶ)・[NAS での実行例](docs/usage.md#nas-で削除を予行する) |
-| [コマンドリファレンス](docs/cli.md) | 全コマンドとオプション・[比較範囲の指定](docs/cli.md#比較する範囲を指定する)・[設定](docs/cli.md#設定)・出力形式 |
-| [設計と保証範囲](docs/design.md) | 比較と検証の仕組み、索引と履歴、中断時の復旧 |
-| [開発環境とテスト](docs/testing.md) | 開発環境、テスト、性能の測り方 |
-| [配布手順](docs/release.md) | 配布用のビルドと公開 |
-| [変更履歴](CHANGELOG.md) | 版ごとの変更 |
+| [User guide](docs/usage.md) | Installation, [results](docs/usage.md#reading-the-results) and [precautions](docs/usage.md#before-deleting-or-replacing-files), [saved plans](docs/usage.md#view-a-saved-plan), [selecting deletions by CSV](docs/usage.md#select-deletions-by-csv), and a [NAS example](docs/usage.md#preview-deletions-on-a-nas) |
+| [Command reference](docs/cli.md) | All commands and options, [comparison scope](docs/cli.md#choose-which-archives-to-compare), [settings](docs/cli.md#settings), and output formats |
+| [Design](docs/design.md) | How comparison and verification work, the index and history, and recovery after an interruption |
+| [Development and testing](docs/testing.md) | Development environment, tests, and benchmarks |
+| [Releases](docs/release.md) | Release builds and publishing |
+| [Changelog](CHANGELOG.md) | Changes in each version |
 
-## ライセンス
+## License
 
-[MIT ライセンス](LICENSE)です。配布ファイルに含まれる依存ライブラリには、それぞれのライセンスが適用されます。
+zipdupes is available under the [MIT license](LICENSE). The dependencies included in release packages have their own licenses.

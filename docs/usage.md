@@ -1,117 +1,117 @@
-# zipdupes 利用ガイド
+# Using zipdupes
 
-[English](usage.en.md)
+[日本語](usage.ja.md)
 
-## インストール
+## Installation
 
-### Nix でインストールする
+### Install with Nix
 
-Linux（x86_64・ARM64）で Nix の `nix-command` と `flakes` を有効にし、リポジトリ直下で実行します。
+On Linux (x86_64 or ARM64), enable `nix-command` and `flakes` in Nix. Run this command from the repository root.
 
 ```sh
 nix profile add .
 ```
 
-インストールせずに試すには、`A` と `B` を調べたいフォルダーに置き換えて `nix run . -- A B` を実行します。開発には [Nix の開発環境](testing.md#nix-の開発環境)を使えます。
+To try zipdupes without installing it, run `nix run . -- A B` with your folders in place of `A` and `B`. For development, see the [Nix development shell](testing.md#nix-development-shell).
 
-### 配布ファイルとソースからのインストール
+### Release binaries and source builds
 
-GitHub Release から OS と CPU に合う zip を取得して展開します。SHA256SUMS で SHA-256 を照合してから、次の名前で PATH の通った場所に配置します。
+Download the archive for your OS and CPU from the GitHub Release and unpack it. Verify the SHA-256 checksums with SHA256SUMS before placing the executable in a directory on your PATH.
 
-- Linux x86_64・ARM64 では、CPU に合う glibc 静的リンク版を `zipdupes` として保存し、実行権限を付けます。
-- Windows x86_64 では、Windows 版を `zipdupes.exe` として保存します。
+- On Linux x86_64 or ARM64, choose the statically linked glibc build for your CPU. Rename it to `zipdupes` and give it execute permission.
+- On Windows x86_64, rename the Windows executable to `zipdupes.exe`.
 
-ソースからは Rust stable と C コンパイラーで `cargo build --release --locked` を実行します。配布用のビルドには[配布手順](release.md)の設定を使います。
+To build from source, install stable Rust and a C compiler, then run `cargo build --release --locked`. For distribution, follow the [release instructions](release.md).
 
-Windows の PowerShell では次のように実行できます。
+In Windows PowerShell, try this search.
 
 ```powershell
 zipdupes.exe find A B --format json
 ```
 
-## 設定を変更する
+## Change settings
 
-設定ファイルがなければ、推奨設定の `zipdupes.toml` をユーザー設定フォルダーにコピーします。日本語で表示するには `[display]` の `lang` を `"ja"` に変更し、UTF-8 で保存します。今回だけ英語にするには `--lang en` を指定します。
+Copy the recommended `zipdupes.toml` to the user settings directory if you do not already have one. Edit it as UTF-8. For Japanese, set `lang = "ja"` under `[display]`. Use `--lang en` for one run in English.
 
-[設定の一覧と保存先](cli.md#設定)と、項目ごとに説明を添えた[推奨設定](../zipdupes.toml)もご覧ください。
+See [Settings](cli.md#settings) for file locations and options. The [recommended settings](../zipdupes.toml) include comments for each setting.
 
-予行後に `database.path` を変えると、`show` と `apply` が別の計画を読む場合があります。確認した計画を使うには、予行時の DB を `--db` で指定してください。
+If you change `database.path` after a dry run, `show` and `apply` may use a different plan. Pass the original database path with `--db` to use the plan you reviewed.
 
-## 結果の読み方
+## Reading the results
 
-通常検索では書庫内のファイル名・格納順・圧縮率を無視し、CRC32 と展開後のサイズから候補を探します。同じ内容が何回入っているかも数えます。異なる内容でも CRC32 とサイズが一致する場合があるため、候補の表示だけで削除を判断しないでください。
+By default, zipdupes finds matches using each entry's CRC32 and uncompressed size. It ignores file names, entry order and compression ratios, but counts repeated entries. Different files can share both a CRC32 value and a size. **Never delete an archive based on a candidate match alone.**
 
-次の例では A と B の間だけを比較し、候補の中身を展開して照合します。
+This example compares A against B only. It decompresses candidate entries to verify their contents.
 
 ```sh
 zipdupes find A B --cross-only --verification full --format json
 ```
 
-| 分類 | 意味 |
+| Result | Meaning |
 |---|---|
-| `IDENTICAL` | 書庫全体の BLAKE3 ハッシュが一致 |
-| `EQUIVALENT` | 書庫内のファイルの内容が一致。既定では出現回数も一致 |
-| `SUBSET` | 左の書庫の内容がすべて右の書庫に含まれる |
-| `UNION_SUBSET` | 複数の書庫を合わせると対象の内容をすべて含む |
-| `PARTIAL` | 共通のファイルがあり、両方に固有のファイルもある |
-| `DISJOINT` | 共通のファイルがない。書庫が 2 件のときだけ表示 |
-| `HARDLINKED` | 同じファイル実体を指す別のパス |
+| `IDENTICAL` | Both archives have the same whole-file BLAKE3 hash. |
+| `EQUIVALENT` | The entries match in content and, by default, in the number of occurrences. |
+| `SUBSET` | The archive on the right contains every entry in the archive on the left. |
+| `UNION_SUBSET` | Several archives together cover all entries in the target. |
+| `PARTIAL` | The archives share some entries and each has unique entries. |
+| `DISJOINT` | The archives share no entries. This result appears only for a two-archive comparison. |
+| `HARDLINKED` | Different paths point to the same file. |
 
-## 削除や置換の前に
+## Before deleting or replacing files
 
-削除はごみ箱を経由しません。バックアップを取り、書庫を更新するほかのプログラムを止めてください。[削除の予行](cli.md#一覧を保存する)で「対象」と「残す書庫」の両方を確認します。出力先に既存ファイルを指定すると、シェルの `>` がそのファイルを上書きします。
+Deletion bypasses the trash. Back up your archives and stop other programs that might change them. In the [dry-run CSV](cli.md#save-a-csv-report), check both the target (`対象`) and the archive to keep (`残す書庫`). Shell redirection with `>` overwrites an existing output file.
 
-操作の直前に対象と残す書庫の両方を読み直し、実体・更新情報と書庫全体の BLAKE3 を照合します。完全一致なら再展開を省きます。内容一致や包含では、展開時に CRC と BLAKE3 を検証します。同じ実行中に残す書庫の全体ハッシュが再び一致した場合は、検証済みの内容を再利用します。包含の場合、内容が他方にすべて含まれる書庫だけが削除候補です。部分重複と複数書庫による包含は自動変更しません。
+Before each change, zipdupes rereads both archives and checks their identities, metadata and whole-file BLAKE3 hashes. For an exact match it skips a second decompression. For equivalent archives and subsets, it verifies CRC and BLAKE3 values as it decompresses entries. Within one run it reuses verified entry data for an archive to keep only after its whole-file hash matches again. For a subset match, only the contained archive qualifies for deletion. zipdupes never acts automatically on partial matches or matches that require several archives to cover one target.
 
-ハードリンク化すると内容と属性を共有し、一方の書き換えが他方にも反映されます。内容一致の書庫への置換を許可すると、対象の内部名・構成・圧縮方式も残す書庫と同じになります。残す書庫のリンク数と変更時刻も変わります。
+Hard links share data and attributes. Editing either path affects both. If you allow links between equivalent archives, the target also takes on the other archive's internal names, layout and compression method. The link count and change time of the archive you keep also change.
 
-ハードリンク置換では、実行前に全組の親フォルダーと属性を確認します。予行ではリンクを作成しないため、共有側の制限やリンク数の上限によって本実行で失敗することがあります。
+Before replacing any files, zipdupes checks the parent directories and attributes of all pairs. A dry run creates no links. Share restrictions or link count limits can still prevent creation during execution.
 
-Windows では、読み取り専用と判明したボリュームや、ハードリンク対応を報告しないローカルボリュームでは予行の段階で停止します。SMB 共有では、対応の表示がなくてもハードリンクを作成できる場合があります。ボリューム情報を取得できない場合は、両方の書庫のデータストリームを直接確認します。確認できない場合も停止します。
+On Windows, the dry run rejects read-only volumes and local volumes that do not report hard link support. Some SMB shares allow hard links without reporting support. If the volume information is unavailable, zipdupes checks both archives' data streams directly and stops if it cannot verify them.
 
-Windows から SMB 共有に一時リンクを作成しても、リンク数が 1 のまま表示されることがあります。作成前後のファイル ID と属性が変わらず、一時リンクの情報も一致する場合は、一時リンクから書庫全体を読み直してハッシュを照合します。実体や内容を確認できなければ置換前に停止します。確認できずに残した一時リンクのパスは標準エラーに表示します。
+Windows can still report a link count of one after creating a temporary link on an SMB share. If the file ID and attributes remain unchanged and match the temporary link, zipdupes reads the entire archive through the link to verify its hash. It stops before replacement if it cannot verify the file identity or contents. If it leaves an unverified temporary link, it writes the path to standard error.
 
-エラーが出たら、表示されたパスと置換済みの書庫を確認してから、もう一度予行してください。完了した置換は元に戻さず、後続の書庫は変更しません。
+After an error, check the reported paths and any completed replacements before running another dry run. Completed replacements remain in place. No later operations run.
 
-## 保存した計画を確認する
+## View a saved plan
 
-予行と同じ DB で次のコマンドを実行します。予行で `--db` を指定した場合は、同じパスを指定してください。
+Use the same database as the dry run. If you specified `--db`, supply the same path again.
 
 ```sh
 zipdupes show
 ```
 
-[`show`](cli.md#保存した計画を表示する) は書庫を読み直さずに、残りの操作と削減見込み容量を表示します。予行後に書庫が変わっていないか確かめるには、`zipdupes apply --dry-run` を使います。
+[`show`](cli.md#view-a-saved-plan) lists pending operations and estimated space savings without rereading the archives. To check whether the archives have changed since the dry run, run `zipdupes apply --dry-run`.
 
-## CSV で削除対象を選ぶ
+## Select deletions by CSV
 
-[削除の予行](cli.md#一覧を保存する)で `zipdupes-deletions.csv` を作ります。予行から実行まで自分で管理する同じ DB を使ってください。CSV を `zipdupes-batch.csv` にコピーし、見出しと今回削除する行だけを残します。各列の値は変えないでください。
+Run the [deletion preview](cli.md#save-a-csv-report) to create `zipdupes-deletions.csv`. Choose a database you control and use it for all steps. Copy the CSV to `zipdupes-batch.csv`. Keep the header and only the rows you want to delete now. Leave all field values unchanged.
 
-まず、書庫を変更せずに選んだ行を再検証します。
+Check the selected deletions without changing the archives.
 
 ```sh
 zipdupes apply --csv zipdupes-batch.csv --dry-run
 ```
 
-「対象」と「残す書庫」を確認してから次のコマンドを実行します。選んだ書庫を確認なしで削除します。
+After you check the targets and the archives to keep, run the following command. It deletes the selected archives without prompting.
 
 ```sh
 zipdupes apply --csv zipdupes-batch.csv
 ```
 
-未実行の行があれば、次のコマンドで `zipdupes-batch.csv` を上書きできます。次に削除する行と見出しだけを残してください。
+If any deletions remain, overwrite `zipdupes-batch.csv` with the pending rows. Keep the header and the rows you want to delete next.
 
 ```sh
 zipdupes show --format csv > zipdupes-batch.csv
 ```
 
-**`--csv` を省くと残りの全件が対象になります。** CSV だけでは計画を復元できません。古い CSV を使う場合は、同じ DB で `find --dry-run` を再実行して計画を作り直します。その後、選んだ行が新しい計画と一致することを確認してください。
+**Omitting `--csv` selects every remaining operation.** A CSV alone cannot restore a plan. To reuse an older CSV, first run `find --dry-run` again with the same database to create a new plan. Then check that each selected row still matches that plan.
 
-## 索引と整合性の点検
+## Index and integrity checks
 
-Linux での既定の保存先は `$XDG_DATA_HOME/zipdupes/index.sqlite3` です。`XDG_DATA_HOME` が未設定なら `~/.local/share/zipdupes/index.sqlite3` を使います。Windows では `%LOCALAPPDATA%\zipdupes\index.sqlite3` です。NAS をマウントして使う場合は、共有フォルダーを入力に指定し、DB は実行する端末のローカルディスクに置きます。
+On Linux, zipdupes stores the index at `$XDG_DATA_HOME/zipdupes/index.sqlite3` or, if that variable is unset, `~/.local/share/zipdupes/index.sqlite3`. On Windows it uses `%LOCALAPPDATA%\zipdupes\index.sqlite3`. When scanning a mounted NAS share, keep the database on a local disk of the machine running zipdupes.
 
-索引には入力パスや書庫内のファイル名が残ります。CSV にもパスが含まれます。公開する作業フォルダーの外に保存し、共有前に内容を確認してください。
+The index records input paths and names inside archives. CSV files also contain paths. Keep these files outside directories you publish and review them before sharing.
 
 ```sh
 zipdupes scan A B --hash-all
@@ -121,34 +121,34 @@ zipdupes db stats
 zipdupes db prune
 ```
 
-書庫が正常なことを確認してから `baseline accept` で基準を登録します。`scan` は基準を作成・更新しません。以降は `verify` で差異を調べます。基準の更新を認めたときだけ `baseline accept` を再実行します。
+Check that your archives are valid before you run `baseline accept`. A scan leaves the baseline unchanged. Use `verify` to detect differences and repeat `baseline accept` only when you intend to accept a new baseline.
 
-## NAS で削除を予行する
+## Preview deletions on a NAS
 
-NAS 上で直接実行する場合は、実行ファイルを置いたディレクトリに移動します。以下は Linux のシェルで `incoming` だけを削除対象にし、`library` を保護する例です。索引は同じディレクトリに保存し、次回も同じ `--db` を指定して再利用します。
+To run zipdupes directly on a NAS, change to the directory containing the executable. This Linux shell example limits deletion candidates to `incoming` and protects `library`. It keeps the index in the current directory. Reuse the same `--db` path on later runs.
 
 ```sh
 ./zipdupes find incoming library --modify-from incoming --action delete --dry-run --db ./zipdupes.sqlite3 --format csv --stats > "zipdupes-deletions-$(date +%Y%m%d-%H%M%S).csv"
 ```
 
-同じディレクトリで削除予定の全件を再検証します。警告と CSV の内容を確認してください。
+To recheck all pending deletions, run this command in the same directory. Check the warnings and the CSV before you proceed.
 
 ```sh
 ./zipdupes apply --db ./zipdupes.sqlite3 --dry-run
 ```
 
-次のコマンドは確認なしで**残りの全件を削除します**。[CSV で選んだ行](#csv-で削除対象を選ぶ)だけを削除する場合は、再検証と実行の両方に `--csv zipdupes-batch.csv` を付けます。
+To delete **all pending targets** without prompting, run the command below. To delete only [selected rows](#select-deletions-by-csv), add `--csv zipdupes-batch.csv` to both `apply` commands.
 
 ```sh
 ./zipdupes apply --db ./zipdupes.sqlite3
 ```
 
-## 制限とトラブルシューティング
+## Limitations and troubleshooting
 
-- ZIP64、Stored、Deflate を扱います。分割・特殊エントリ・未対応圧縮は警告を確認してください。暗号化書庫は全体一致だけを比較します。空書庫は自動変更しません。
-- 読めないファイルがある場合は権限を確認し、再走査してください。DB 使用中なら同じ DB を使う別処理の終了を待ちます。
-- Linux の SMB 共有で inode 番号だけが変わった場合、リンク数が 1 の書庫を再検証します。再読み込みの分だけ時間がかかります。走査中に書庫が変わると、zipdupes は警告を表示してその書庫を比較から外します。`--stats` の `paths` と `warnings` を確認し、想定件数に足りなければ削除や置換を見合わせてください。
-- 置換を拒否された場合はファイルシステム、権限、所有者と拡張属性を確認してください。隔離先は同一ボリュームの既存ディレクトリが必要です。
-- 全書庫に共通の表紙がある場合、出力件数は書庫数の 2 乗に比例します。結果を保存するときは空き容量を確認してください。
+- zipdupes supports ZIP64, Stored and Deflate. Check warnings for split archives, special entries and unsupported compression methods. Only whole-file matches count for encrypted archives. zipdupes leaves empty archives out of automatic changes.
+- If a file is unreadable, check permissions and scan again. If the database is busy, wait for the other process to finish.
+- On Linux SMB shares, zipdupes rechecks single-link archives when only the inode number changes. Rereading takes extra time. If a file changes during the scan, zipdupes warns you and excludes it from comparison. Check `paths` and `warnings` in `--stats`. Postpone deletion or replacement if the scan found fewer paths than expected.
+- If replacement fails, check the file system, permissions, ownership and extended attributes. Quarantine requires an existing directory on the same volume.
+- A common cover image in every archive can make the number of results grow quadratically. Check free disk space before saving the output.
 
-[コマンドと出力](cli.md) · [設計と保証範囲](design.md) · [README](../README.md)
+[Commands and output](cli.md) · [Design and guarantees](design.md) · [README](../README.md)

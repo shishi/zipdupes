@@ -1,18 +1,18 @@
-# 検証手順
+# Testing
 
-[English](testing.en.md)
+[日本語](testing.ja.md)
 
-## Nix の開発環境
+## Nix development shell
 
-Linux（x86_64・ARM64）では、[Nix の設定](usage.md#nix-でインストールする)を済ませてリポジトリ直下で `nix develop` を実行します。Rust、Cargo、C コンパイラーでビルドできます。rustfmt・Clippy・rust-analyzer と Python 3 も使えます。
+On Linux (x86_64 or ARM64), [configure Nix](usage.md#install-with-nix) and run `nix develop` from the repository root. The shell provides Rust, Cargo, a C compiler, rustfmt, Clippy, rust-analyzer, and Python 3.
 
-`nix flake check` はパッケージをビルドし、Rust のテストと実行ファイルのバージョン確認を行います。Nix の隔離環境では拡張属性を読み取れない場合があるため、同じ所有者のファイルをハードリンクにできるか確かめるテストを 1 件除外しています。
+Run `nix flake check` to build the package, run the Rust tests, and verify the packaged executable's version. The Nix sandbox can block access to extended attributes, so the package build skips one test that checks whether files with the same owner qualify for hard linking.
 
-このテストも含めて確認するには、拡張属性を読み取れる環境で `nix develop -c cargo test --locked` を実行します。
+To include that test, run `nix develop -c cargo test --locked` where you can read extended attributes.
 
-## 手動でテストする
+## Run tests manually
 
-Rust stable と Python 3.10 以降を使います。単体試験と統合試験の入力は一時ディレクトリで生成します。実データは指定しません。
+Use stable Rust and Python 3.10 or later. The unit and integration tests generate inputs in temporary directories. Keep real data out of the tests.
 
 ```sh
 cargo fmt --check
@@ -24,40 +24,42 @@ python3 tools/safety.py target/release/zipdupes
 python3 tools/verify.py target/release/zipdupes
 ```
 
-Windows では最後の 2 行の python3 を python に、実行ファイルを target/release/zipdupes.exe に置き換えます。配布物を試すときも末尾の実行ファイルを差し替えます。
+On Windows, replace `python3` with `python` and use `target/release/zipdupes.exe` in the last two commands. To test a release package, substitute the path to the packaged executable in both commands.
 
-| 試験 | 確認する結果 |
+| Test | Coverage |
 |---|---|
-| archive | ZIP64・同名・空ファイル・暗号・特殊形式・非対応圧縮・CRC 不整合・展開上限 |
-| compare | 多重集合・単純な全ペア比較との照合・部分重複の閾値・包含方向・複数実体の合算 |
-| planner | 同値類・包含の連鎖と分岐・優先順位・保護側・空・破損書庫 |
-| db・os | DB 初期化と再読込・失効・パス表現・実体識別・権限・拡張属性 |
-| tui・cli | 共有選択・容量表示・基準の分離・残す書庫の消失時の中止 |
-| csv_apply | CSV の行を選んで複数回に分けて削除・作成日時の維持と未実行分の CSV 再出力・重複や不一致の拒否・全件実行後の再利用拒否 |
-| safety.py | 同じ CRC32・サイズで内容の異なる実データ・削除・残存内容・リンク数・置換・隔離・予行後に書庫が変わった場合の削除拒否・基準照合 |
-| verify.py | しきい値・並列度や DB の有無によらず予行の CSV が一致・同サイズ変更・改名・同名隔離拒否。Linux ではロック・権限・リンク・非 UTF-8 も確認 |
-| scale_sparse | 10 万書庫の合成メタデータから内容一致の 5 万組を検出 |
+| archive | ZIP64, duplicate entry names, empty files, encryption, special formats, unsupported compression, CRC mismatches, and decompression limits |
+| compare | Multisets, agreement with a simple all-pairs comparison, partial overlap thresholds, containment direction, and combined contents of distinct files |
+| planner | Equivalence classes, containment chains and branches, retention priorities, protected archives, and empty or corrupt archives |
+| db and os | Database initialization and reload, cache invalidation, path representation, file identity, permissions, and extended attributes |
+| tui and cli | Shared selections, space estimates, separate verification baselines, and cancellation if an archive to keep disappears |
+| csv_apply | Selective deletion in batches, preservation of the creation time, CSV export of pending rows, rejection of duplicate or mismatched rows, and refusal to reuse a completed plan |
+| safety.py | Different payloads with the same CRC32 and size, deletion, retained contents, link counts, replacement, quarantine, refusal to delete an archive that changed after a dry run, and baseline verification |
+| verify.py | Overlap thresholds, consistent dry-run CSV output across concurrency settings and runs with and without a database, same-size changes, renames, and rejection of quarantine name conflicts. On Linux, the tests also cover locks, permissions, links, and non-UTF-8 paths. |
+| scale_sparse | Detection of 50,000 pairs with matching contents in synthetic metadata for 100,000 archives |
 
-ZIP の生成には Python の zipfile と Rust の ZipWriter を使います。対話試験では次の手順で削除と中止を確認します。
+The tests use Python's `zipfile` and Rust's `ZipWriter` to generate ZIP files.
 
-1. 一時ディレクトリ内に A と B を作り、同じテスト用 ZIP を 1 つずつコピーします。
-2. A と B の親ディレクトリで `zipdupes find A B --modify-from A --action delete --interactive` を実行します。
-3. B が保護され、A の 1 件だけが削除対象に選ばれていることを確認します。
-4. Esc で中止し、端末の入力とカーソルが元に戻ることを確認します。
-5. 同じコマンドを再実行し、Enter の後に y を押します。A のコピーだけが削除され、B のコピーが残ることを確認します。
+To test interactive mode, follow these steps.
 
-## 速度と読取量を測る
+1. Create folders A and B in a temporary directory. Place one copy of the same test ZIP file in each folder.
+2. From their parent directory, run `zipdupes find A B --modify-from A --action delete --interactive`.
+3. Check that zipdupes protects B and selects only the copy in A for deletion.
+4. Press **Esc** to cancel. Check that the terminal restores input and the cursor.
+5. Run the same command again. Press **Enter**, then **y**. Check that zipdupes deletes the copy in A and keeps the copy in B.
+
+## Measure speed and read volume
 
 ```sh
 python3 tools/bench.py target/release/zipdupes --count 10000
 ```
 
-重複なし・完全一致・内容一致・包含・共通ファイル・部分重複の 6 種類の合成データを順に生成します。それぞれ、新しい DB を使う初回と、同じ DB を使う 2 回目を続けて測ります。`--full` を付けると、この 2 回の代わりに、候補の中身も展開して照合する測定を新しい DB で 1 回ずつ行います。Linux で実行してください。
+The script generates 6 synthetic datasets in turn: no duplicates, exact matches, same contents, containment, a shared file, and partial overlap. For each dataset, it measures a first run with a new database and a second run with the same database. With `--full`, it instead measures one run per dataset with a new database and also decompresses and compares candidate contents. Run the script on Linux.
 
-測定では[ユーザー設定](cli.md#設定)も読み込みます。`verification.mode` を `full` にしていると、`--full` を付けなくても 2 回目に候補の書庫を読み直します。
+Measurements also use your [settings](cli.md#settings). If `verification.mode` is `full`, the second run rereads candidate archives even without `--full`.
 
-1 回の測定ごとに JSON を 1 行出力します。`elapsed_seconds` はプロセスの起動から終了までの時間で、データの生成時間を含みません。`peak_rss_kb` はプロセスの最大常駐メモリ量（KiB）、`db_size_bytes` は DB のサイズです。`stats` の項目は[統計の読み方](cli.md#統計の読み方)で説明しています。
+Each measurement prints one line of JSON. `elapsed_seconds` covers process startup through exit and excludes data generation. `peak_rss_kb` is the peak resident memory of the process in KiB, and `db_size_bytes` is the database size. See [Reading the statistics](cli.md#reading-the-statistics) for the fields in `stats`.
 
-読取バイト数は zipdupes が読んだ量で、物理ディスクの転送量とは異なります。OS のキャッシュを消さずに測ります。合成データの結果から NAS の速度は予測できません。
+Byte counts show how much zipdupes read, which differs from physical disk transfers. The script does not clear the OS cache. Results from synthetic data do not predict NAS performance.
 
-すべての書庫に共通のファイルがあると、比較する組の数は書庫数の 2 乗に比例します。2 回目に再読込を省いても、この比較の負荷は残ります。
+If every archive shares a file, the number of pairs to compare grows with the square of the number of archives. Even when the second run skips rereading, it still has to make these comparisons.

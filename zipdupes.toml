@@ -1,72 +1,72 @@
-# zipdupes の推奨設定です。ユーザー設定フォルダーにコピーし、UTF-8 で編集してください。
 # Copy these recommended defaults to your user settings directory and edit the file as UTF-8.
-# コマンドラインで指定した値は今回だけ優先します。
+# zipdupes の推奨設定です。ユーザー設定フォルダーにコピーし、UTF-8 で編集してください。
 # Command-line options override saved values for one run.
+# コマンドラインで指定した値は今回だけ優先します。
 
 [display]
-# 表示言語です。`en` は英語、`ja` は日本語です。
 # Display language. Use `en` for English or `ja` for Japanese.
+# 表示言語です。`en` は英語、`ja` は日本語です。
 lang = "en"
-# 一覧はパス順（path）、サイズの降順（size）、種類順（kind）から選びます。
 # Initial list order: path, size (largest first), or kind.
+# 一覧はパス順（path）、サイズの降順（size）、種類順（kind）から選びます。
 sort = "path"
-# 統計を標準エラーへ出す場合は `true` にします。
 # Set `true` to write statistics to standard error.
+# 統計を標準エラーへ出す場合は `true` にします。
 stats = false
 
 [database]
-# 索引 DB のパスです。空欄なら標準の DB を使います。変える場合はローカルの絶対パスにします。
 # Index database path. Leave empty for the default database. Use an absolute local path to change it.
-# 例 / Example: path = 'C:\Data\zipdupes\index.sqlite3'
-# パスを変えると、次回起動から `show` と `apply` が読む計画も変わります。予行と同じ DB を使ってください。
+# 索引 DB のパスです。空欄なら標準の DB を使います。変える場合はローカルの絶対パスにします。
+# Example / 例: path = 'C:\Data\zipdupes\index.sqlite3'
 # Changing this path changes the plan that `show` and `apply` read from the next run. Use the same database as the dry run.
+# パスを変えると、次回起動から `show` と `apply` が読む計画も変わります。予行と同じ DB を使ってください。
 path = ""
 
 [performance]
-# 並列数です。`auto` は利用可能な CPU 数と 8 の小さい方です。固定する場合は引用符なしの正の整数にします。
 # Thread count. `auto` uses the smaller of the available CPU count and 8. For a fixed count, use a positive integer without quotes.
+# 並列数です。`auto` は利用可能な CPU 数と 8 の小さい方です。固定する場合は引用符なしの正の整数にします。
 threads = "auto"
 
 [search]
-# 拡張子のない ZIP も探す場合は `true` にします。
 # Set `true` to search for ZIP files without extensions.
+# 拡張子のない ZIP も探す場合は `true` にします。
 extensionless = false
-# 同じ実体への別パスも表示する場合は `true` にします。
 # Set `true` to show other paths to the same file.
+# 同じ実体への別パスも表示する場合は `true` にします。
 include_hardlinks = false
-# 部分重複を隠す場合は `true` にします。
 # Set `true` to hide partial matches.
+# 部分重複を隠す場合は `true` にします。
 no_partial = false
-# 複数の書庫を合わせた包含も調べる場合は `true` にします。
 # Set `true` to check whether several archives together cover another archive.
+# 複数の書庫を合わせた包含も調べる場合は `true` にします。
 union_coverage = false
 
-# 次の下限は部分重複だけに適用します。まずは候補を絞らずに確認します。
 # Start with all partial matches. These three thresholds only filter partial matches.
-# 共通ファイル数の下限です。
+# 次の下限は部分重複だけに適用します。まずは候補を絞らずに確認します。
 # Minimum number of common entries.
+# 共通ファイル数の下限です。
 min_common = 1
-# 左右の包含率の大きい方の下限です。範囲は 0 から 1 です。
 # Minimum for the larger coverage ratio. Range: 0 to 1.
+# 左右の包含率の大きい方の下限です。範囲は 0 から 1 です。
 min_overlap = 0.0
-# 共通件数を和集合の件数で割った値の下限です。範囲は 0 から 1 です。
 # Minimum for shared entries divided by the union size. Range: 0 to 1.
+# 共通件数を和集合の件数で割った値の下限です。範囲は 0 から 1 です。
 min_jaccard = 0.0
 
 [verification]
-# 検索時の検証方法です。`metadata` と `on-delete` はメタデータを使います。候補の中身も調べる場合は `full` にします。
 # Verification during searches. `metadata` and `on-delete` use metadata. Use `full` to check candidate contents.
+# 検索時の検証方法です。`metadata` と `on-delete` はメタデータを使います。候補の中身も調べる場合は `full` にします。
 mode = "on-delete"
 
 [operation]
-# 自動実行、変更を許可する範囲、操作、内容一致時のハードリンク置換は設定では有効にしません。
 # Specify the action, writable roots, automatic execution and permission to link equivalent archives on the command line.
-# 保護対象を優先し、次に入力順（first）、サイズ（smallest / largest）、更新日時（oldest / newest）で残す書庫を選びます。
+# 自動実行、変更を許可する範囲、操作、内容一致時のハードリンク置換は設定では有効にしません。
 # Keep protected archives first, then use first (input order), smallest, largest, oldest, or newest.
+# 保護対象を優先し、次に入力順（first）、サイズ（smallest / largest）、更新日時（oldest / newest）で残す書庫を選びます。
 keep = "first"
-# 隔離先です。この設定だけでは隔離を有効にしません。使う場合は同一ボリューム上の既存フォルダーの絶対パスにします。
 # Quarantine directory. This setting alone does not enable quarantine. Use an absolute path to an existing folder on the same volume.
+# 隔離先です。この設定だけでは隔離を有効にしません。使う場合は同一ボリューム上の既存フォルダーの絶対パスにします。
 quarantine_dir = ""
-# 削除で空になった親フォルダーも削除する場合は `true` にします。入力ルートは残します。
 # Set `true` to remove parent directories emptied by deletion. zipdupes keeps input roots.
+# 削除で空になった親フォルダーも削除する場合は `true` にします。入力ルートは残します。
 remove_empty_dirs = false

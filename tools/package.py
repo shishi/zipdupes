@@ -71,7 +71,7 @@ def package(target, exe, out, runtime=None):
     out.mkdir()
     check_paths(exe, [Path.home(), Path.cwd()])
     shutil.copy(exe, out / ("zipdupes-" + target + exe.suffix))
-    for file in ("LICENSE", "CHANGELOG.md", "docs/release.md", "zipdupes.toml"):
+    for file in ("LICENSE", "CHANGELOG.md", "CHANGELOG.ja.md", "docs/release.md", "docs/release.ja.md", "zipdupes.toml"):
         shutil.copy(file, out)
     licenses(target, out / "licenses")
     if "linux" in target:
