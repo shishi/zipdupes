@@ -165,7 +165,7 @@ impl Operation {
         let keeper = self
             .keepers
             .first()
-            .context(tr("No archive to keep", "保存先がありません"))?;
+            .context(tr("No archive to keep", "残す書庫がありません"))?;
         Ok([
             action.csv_label().to_owned(),
             kind.as_str()
@@ -601,7 +601,7 @@ impl Plan {
             );
             ensure!(
                 !op.keepers.is_empty() && (op.kind == Kind::UnionSubset || op.keepers.len() == 1),
-                tr("Invalid archive to keep", "保存先が不正です")
+                tr("Invalid archive to keep", "残す書庫が不正です")
             );
             if self.action == Action::Hardlink {
                 ensure!(
@@ -637,7 +637,7 @@ impl Plan {
                     !targets.contains(&p)
                         && !member(&p, &roots).is_empty()
                         && k.stamp.id != op.target.stamp.id,
-                    tr("The archive to keep is invalid", "保存先が無効です")
+                    tr("The archive to keep is invalid", "残す書庫が無効です")
                 );
             }
         }
@@ -654,7 +654,7 @@ impl Plan {
                     "{}",
                     tr(
                         "The hard link uses the entry names, structure, compression, and attributes of the archive you keep.",
-                        "内部名・構造・圧縮・属性は保存側に置き換わります。"
+                        "内部名・構造・圧縮・属性は残す書庫のものに置き換わります。"
                     )
                 )
             }
@@ -784,7 +784,7 @@ impl Plan {
                         &before == updates.get(&keeper.id).unwrap_or(keeper),
                         trf!(
                             "The archive to keep changed: {}",
-                            "保存先が変更されました: {}",
+                            "残す書庫が変更されました: {}",
                             k.display()
                         )
                     );
@@ -997,7 +997,7 @@ fn verify(
         );
         let cache = keepers.get_mut(k.hash.as_str()).context(tr(
             "No verification data for the archive to keep",
-            "保存先の検証情報がありません",
+            "残す書庫の検証情報がありません",
         ))?;
         cache.remaining -= 1;
         let entries = if let Some(entries) = cache.entries.take() {
@@ -1092,7 +1092,7 @@ fn verify(
         missing.is_empty() && (op.kind != Kind::Equivalent || !extra),
         tr(
             "The contents of the archive to keep do not match",
-            "保存先の内容が一致しません"
+            "残す書庫の内容が一致しません"
         )
     );
     Ok(true)

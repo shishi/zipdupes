@@ -87,7 +87,7 @@ pub fn init(db: &Db) -> Result<()> {
                         "{}",
                         trf!(
                             "Kept the temporary link because the archive to keep could not be verified: {}",
-                            "保存先を確認できないため一時リンクを残しました: {}",
+                            "残す書庫を確認できないため一時リンクを残しました: {}",
                             p.display()
                         )
                     );

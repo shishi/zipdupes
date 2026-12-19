@@ -4,17 +4,17 @@
 
 ## Settings
 
-If the file has a syntax error or an invalid value for a known setting, edit the file directly. To avoid using the wrong database, zipdupes allows only help and version requests until you fix the error.
-
 Edit [your settings file](usage.en.md#change-settings) to change the defaults for future runs. zipdupes only reads this file.
+
+If the file has a syntax error or an invalid value for a known setting, edit the file directly. To avoid using the wrong database, zipdupes allows only help and version requests until you fix the error.
 
 Command-line options override saved settings, which override the defaults below. To turn off a saved flag for one run, use the equals sign, as in `--stats=false`.
 
 The settings file is `zipdupes.toml` in the user settings directory. On Windows, the path is `%LOCALAPPDATA%\zipdupes\zipdupes.toml`. On Linux, the path is `~/.config/zipdupes/zipdupes.toml`. If `XDG_CONFIG_HOME` is an absolute path, zipdupes uses `$XDG_CONFIG_HOME/zipdupes/zipdupes.toml` instead. Save the file as UTF-8 if you edit it directly.
 
-On Windows, zipdupes looks for `zipdupes.toml` next to the default `index.sqlite3`. If absent, it reads the old `%APPDATA%\zipdupes\zipdupes.toml`. If neither exists, it reads only `lang` from `[display]` in `%APPDATA%\zipdupes\zipdupes.ini`. On Linux, if the TOML file is absent, it reads the same key from `zipdupes.ini` in the configuration directory.
+On Windows, zipdupes looks for `zipdupes.toml` next to the default `index.sqlite3`. If absent, it reads the old `%APPDATA%\zipdupes\zipdupes.toml`. If neither exists, it reads only `lang` from `[display]` in `%APPDATA%\zipdupes\zipdupes.ini`. On Linux, if the TOML file is absent, it reads the same key from `zipdupes.ini` in the user settings directory.
 
-The recommended template is [zipdupes.toml in the repository root](../zipdupes.toml). Copy the values you need into your settings file. zipdupes does not read a `zipdupes.toml` file from the current directory automatically. Use single quotes for paths. For example, write `path = 'C:\Data\zipdupes\index.sqlite3'`.
+The recommended template is [zipdupes.toml in the repository root](../zipdupes.toml). Copy the values you need into your settings file. zipdupes does not read a `zipdupes.toml` file from the current directory. Use single quotes for paths. For example, write `path = 'C:\Data\zipdupes\index.sqlite3'`.
 
 | Setting | Meaning and values | Corresponding option |
 |---|---|---|
@@ -33,11 +33,11 @@ The recommended template is [zipdupes.toml in the repository root](../zipdupes.t
 | `verification.mode` | Verification during searches. Values are `metadata`, `on-delete`, and `full`. The default is `on-delete`. | `--verification` |
 | `operation.keep` | Priority for the archive to keep. Values are `first`, `smallest`, `largest`, `oldest`, and `newest`. The default is `first`. | `--keep` |
 | `operation.quarantine_dir` | Quarantine directory. Leave empty or use an absolute path to an existing folder. | `--quarantine-dir` |
-| `operation.remove_empty_dirs` | Remove parent directories emptied by archive deletion. Off by default. | `--remove-empty-dirs` |
+| `operation.remove_empty_dirs` | Remove parent directories emptied by archive deletion. The default is off. | `--remove-empty-dirs` |
 
-If you change `database.path`, the next run uses a different database. `show` and `apply` must read the same database as the dry run. Keep the setting unchanged while a plan remains. Or pass the same path with `--db`. `--db` and `--no-db` take precedence over `database.path`.
+If you change `database.path`, the next run uses a different database. `show` and `apply` must read the same database as the dry run. While a plan remains, keep the setting unchanged or pass the same path with `--db`. `--db` and `--no-db` take precedence over `database.path`.
 
-Settings do not enable automatic execution (`--auto`), the roots allowed to change (`--modify-from`), the action (`--action`), or hard-link replacement for equivalent archives (`--allow-equivalent-hardlinks`). Specify these options on each run. The `operation.quarantine_dir` setting also does not enable quarantine. Choose `--action quarantine` at startup or press `v` in the interactive list.
+Settings do not enable automatic execution (`--auto`), the writable roots (`--modify-from`), the action (`--action`), or hard link replacement for equivalent archives (`--allow-equivalent-hardlinks`). Specify these options on each run. The `operation.quarantine_dir` setting also does not enable quarantine. Choose `--action quarantine` at startup or press `v` in the interactive list.
 
 You can also select the display language with `--lang ja` for Japanese or `--lang en` for English. For example, `zipdupes --lang ja --help` shows command descriptions in Japanese. With no option or setting, zipdupes uses English regardless of the system language.
 
@@ -126,7 +126,7 @@ Press `d` to delete, `h` to create hard links, or `v` to quarantine. Switching a
 
 ## Apply a saved plan
 
-Use `zipdupes apply --remove-empty-dirs` to remove directories emptied by a deletion. The same option works with `find --action delete` in automatic and interactive mode. zipdupes stops at a nonempty directory or an input root. It skips unrelated empty directories, quarantine moves and hard-link replacements.
+Use `zipdupes apply --remove-empty-dirs` to remove directories emptied by a deletion. The same option works with `find --action delete` in automatic and interactive mode. zipdupes stops at a nonempty directory or an input root. It skips unrelated empty directories, quarantine moves and hard link replacements.
 
 A dry run leaves directories intact and does not store this option in the plan. `apply` uses the settings and options in effect when you run it, including with `--csv`. Use `--remove-empty-dirs=false` to keep directories for one run.
 
@@ -134,17 +134,17 @@ A dry run leaves directories intact and does not store this option in the plan. 
 
 For an empty plan, `apply --dry-run` reports zero operations and succeeds. `apply` returns an error because there is nothing to execute and keeps the plan.
 
-Each database holds one plan. When `find` opens the database with `--dry-run`, `--auto`, or `--interactive`, it discards the previous plan. Even if the new run fails or finds no targets, the old plan is gone. A regular search leaves it intact. A dry run that includes an operation requiring interactive confirmation (`PARTIAL` or `UNION_SUBSET`) saves no plan.
+Each database holds one plan. When `find` opens the database with `--dry-run`, `--auto`, or `--interactive`, it discards the previous plan. You cannot use the old plan even if the new run fails or finds no targets. A regular search leaves it intact. A dry run that includes an operation requiring interactive confirmation (`PARTIAL` or `UNION_SUBSET`) saves no plan.
 
 - `apply --dry-run` rechecks the selection and keeps the plan.
 - `apply --csv PATH` accepts only a [five-column deletion CSV](usage.en.md#select-deletions-by-csv) from a dry run or `show --format csv`. Keep the header and at least one data row. You can remove or reorder rows. zipdupes deletes archives in CSV order. All five fields must match a pending deletion. A parse error, incorrect header, empty selection, duplicate target, or unmatched value stops the entire batch before deletion. The plan remains available while you correct the CSV.
-- Unless you specify `--dry-run`, zipdupes clears the plan before rechecking the archives. On success, it saves only the operations you skipped. If verification or execution fails, the plan is gone. Earlier changes can remain in place. Check the archives and run `find --dry-run` again.
+- Unless you specify `--dry-run`, zipdupes clears the plan before rechecking the archives. On success, it saves only the operations you skipped. If verification or execution fails, no plan remains. Earlier changes can remain in place. Check the archives and run `find --dry-run` again.
 
 ## Indexing and verification
 
 - `scan A [B ...]` saves the latest scan results.
 - `baseline accept A [B ...]` records a whole-file hash for every valid archive it can currently read. It retains baselines for missing archives.
-- `verify A [B ...]` rereads each archive in full. Add `--deep` to check entry CRCs as well. `UNCHANGED` means the whole-file hash matches, `MODIFIED` indicates a change, and `MISSING` means the archive is gone. `NEW` means the archive has no baseline. `CORRUPTED` indicates a parsing or integrity error. Unsupported formats also cause parsing errors. `UNVERIFIED` means verification could not complete. Without `--deep`, `UNCHANGED` does not guarantee the integrity of individual entries.
+- `verify A [B ...]` rereads each archive in full. Add `--deep` to check entry CRCs as well. `UNCHANGED` means the whole-file hash matches, `MODIFIED` indicates a change, and `MISSING` means zipdupes found no file at the recorded path. `NEW` means the archive has no baseline. `CORRUPTED` indicates a parsing or integrity error. Unsupported formats also cause parsing errors. `UNVERIFIED` means verification could not complete. Without `--deep`, `UNCHANGED` does not guarantee the integrity of individual entries.
 - `db stats` reports counts of distinct files, paths, entries, and other statistics in JSON. `db prune` removes paths it confirms are missing and file records with no remaining references. It returns the number of rows it removed.
 
 With `find`, `scan`, `verify`, and `baseline accept`, use `--extensionless` (alias `--detect-extensionless`) to include ZIP files without extensions. `--hash-all` computes whole-file hashes for all archives. `--rehash` bypasses the cache. Both `verify` and `baseline accept` always recompute all whole-file hashes.

@@ -33,13 +33,13 @@ zipdupes.exe find A B --format json
 
 Copy the recommended `zipdupes.toml` to the user settings directory if you do not already have one. Edit it as UTF-8. For Japanese, set `lang = "ja"` under `[display]`. Use `--lang en` for one run in English.
 
-See [Settings](cli.en.md#settings) for file locations and options. The [recommended configuration](../zipdupes.toml) includes comments for each setting.
+See [Settings](cli.en.md#settings) for file locations and options. The [recommended settings](../zipdupes.toml) include comments for each setting.
 
 If you change `database.path` after a dry run, `show` and `apply` may use a different plan. Pass the original database path with `--db` to use the plan you reviewed.
 
 ## Reading the results
 
-By default, zipdupes finds matches using each entry’s CRC32 and uncompressed size. It ignores file names, entry order and compression ratios, but counts repeated entries. Different files can share both a CRC32 value and a size. **Never delete an archive based on a candidate match alone.**
+By default, zipdupes finds matches using each entry's CRC32 and uncompressed size. It ignores file names, entry order and compression ratios, but counts repeated entries. Different files can share both a CRC32 value and a size. **Never delete an archive based on a candidate match alone.**
 
 This example compares A against B only. It decompresses candidate entries to verify their contents.
 
@@ -61,15 +61,15 @@ zipdupes find A B --cross-only --verification full --format json
 
 Deletion bypasses the trash. Back up your archives and stop other programs that might change them. In the [dry-run CSV](cli.en.md#save-a-csv-report), check both the target (`対象`) and the archive to keep (`残す書庫`). Shell redirection with `>` overwrites an existing output file.
 
-Before each change, zipdupes rereads both archives and checks their identities, metadata and whole-file BLAKE3 hashes. For an exact match it skips a second decompression. For equivalent archives and subsets, it verifies CRC and BLAKE3 values as it decompresses entries. Within one run it reuses verified entry data for an archive to keep only after its whole-file hash matches again. For a subset match, only the archive whose contents the other archive covers qualifies for deletion. zipdupes never acts automatically on partial matches or matches that require several archives to cover one target.
+Before each change, zipdupes rereads both archives and checks their identities, metadata and whole-file BLAKE3 hashes. For an exact match it skips a second decompression. For equivalent archives and subsets, it verifies CRC and BLAKE3 values as it decompresses entries. Within one run it reuses verified entry data for an archive to keep only after its whole-file hash matches again. For a subset match, only the contained archive qualifies for deletion. zipdupes never acts automatically on partial matches or matches that require several archives to cover one target.
 
-Hard links share data and attributes. Editing either path affects both. If you allow links between equivalent archives, the target also takes on the other archive’s internal names, layout and compression method. The link count and change time of the archive you keep also change.
+Hard links share data and attributes. Editing either path affects both. If you allow links between equivalent archives, the target also takes on the other archive's internal names, layout and compression method. The link count and change time of the archive you keep also change.
 
 Before replacing any files, zipdupes checks the parent directories and attributes of all pairs. A dry run creates no links. Share restrictions or link count limits can still prevent creation during execution.
 
-On Windows, zipdupes rejects volumes marked read-only and local volumes that do not report hard link support during the dry run. Some SMB shares allow hard links without reporting support. If the volume information is unavailable, zipdupes checks both archives’ data streams directly and stops if it cannot verify them.
+On Windows, the dry run rejects read-only volumes and local volumes that do not report hard link support. Some SMB shares allow hard links without reporting support. If the volume information is unavailable, zipdupes checks both archives' data streams directly and stops if it cannot verify them.
 
-Windows can still report a link count of one after creating a temporary link on an SMB share. If the file ID and attributes remain unchanged and match the temporary link, zipdupes reads the entire archive through the link to verify its hash. It stops before replacement if it cannot verify the file identity or contents. It reports the path of any unverified temporary link it leaves behind on standard error.
+Windows can still report a link count of one after creating a temporary link on an SMB share. If the file ID and attributes remain unchanged and match the temporary link, zipdupes reads the entire archive through the link to verify its hash. It stops before replacement if it cannot verify the file identity or contents. If it leaves an unverified temporary link, it writes the path to standard error.
 
 After an error, check the reported paths and any completed replacements before running another dry run. Completed replacements remain in place. No later operations run.
 
@@ -93,7 +93,7 @@ Check the selected deletions without changing the archives.
 zipdupes apply --csv zipdupes-batch.csv --dry-run
 ```
 
-After you check the targets and the copies to keep, run the following command. It deletes the selected archives without prompting.
+After you check the targets and the archives to keep, run the following command. It deletes the selected archives without prompting.
 
 ```sh
 zipdupes apply --csv zipdupes-batch.csv
@@ -105,7 +105,7 @@ If any deletions remain, overwrite `zipdupes-batch.csv` with the pending rows. K
 zipdupes show --format csv > zipdupes-batch.csv
 ```
 
-**Omitting `--csv` selects every remaining operation.** A CSV alone cannot restore a plan. To reuse an older CSV, repeat the preview and check that each selected row still matches the new plan.
+**Omitting `--csv` selects every remaining operation.** A CSV alone cannot restore a plan. To reuse an older CSV, first run `find --dry-run` again with the same database to create a new plan. Then check that each selected row still matches that plan.
 
 ## Index and integrity checks
 
@@ -121,7 +121,7 @@ zipdupes db stats
 zipdupes db prune
 ```
 
-Check that your archives are healthy before you run `baseline accept`. A scan leaves the baseline unchanged. Use `verify` to detect differences and repeat `baseline accept` only when you intend to accept a new baseline.
+Check that your archives are valid before you run `baseline accept`. A scan leaves the baseline unchanged. Use `verify` to detect differences and repeat `baseline accept` only when you intend to accept a new baseline.
 
 ## Preview deletions on a NAS
 

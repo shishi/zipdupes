@@ -64,9 +64,9 @@ Windows では既定の `index.sqlite3` と同じフォルダーの `zipdupes.to
 | `--sort ORDER` | 対話一覧の初期順。`path`・`size`（大きい順）・`kind`。既定は `display.sort` の設定 |
 | `--modify-from DIR` | 変更を許す入力ルート。hardlink は 1 回だけ指定。ほかの操作では複数回指定可。別名 `--delete-from`。未指定のルートにも属するパスは保護 |
 | `--keep POLICY` | 既定の first は入力順。smallest と largest は書庫サイズ、oldest と newest は更新日時。保護を優先し、同順位は入力順・パス順 |
-| `--action ACTION` | delete は削除、hardlink は保存先と実体を共有、quarantine は隔離 |
+| `--action ACTION` | delete は削除、hardlink は残す書庫と実体を共有、quarantine は隔離 |
 | `--quarantine-dir DIR` | 隔離先はこのオプションか `operation.quarantine_dir` で指定。同一ボリュームの既存ディレクトリ。同名があれば停止 |
-| `--allow-equivalent-hardlinks` | 内容一致でも置換を許可。内部名・属性などは保存側のものになる |
+| `--allow-equivalent-hardlinks` | 内容一致でも置換を許可。内部名・属性などは残す書庫のものになる |
 | `--interactive` | 端末で選択して確認 |
 | `--remove-empty-dirs` | 削除で空になった親フォルダーを順に削除。最も近い入力ルートは残す |
 | `--auto` | 保護範囲と保存条件を満たす候補を一括処理 |
@@ -82,7 +82,7 @@ zipdupes find A B C --modify-from A --modify-from C --action delete --dry-run --
 
 この例では A と C だけを削除候補にします。A 内・C 内・A と C の重複に加え、A と B、C と B も比較します。B 内の重複は調べません。`--cross-only` を加えると、異なる入力にまたがる組だけを調べます。
 
-`--modify-from` は検索だけでも比較範囲を絞ります。指定がなければ全入力を比較します。指定があれば、変更可能な書庫を少なくとも 1 つ含む組だけを調べます。複数書庫による包含では、変更可能な書庫を覆えるかどうかを調べます。保護側の書庫も保存先として使うので、全入力の走査は行います。
+`--modify-from` は検索だけでも比較範囲を絞ります。指定がなければ全入力を比較します。指定があれば、変更可能な書庫を少なくとも 1 つ含む組だけを調べます。複数書庫による包含では、変更可能な書庫を覆えるかどうかを調べます。保護側の書庫も残す書庫の候補に使うので、全入力の走査は行います。
 
 ### 同じフォルダー内の書庫をハードリンクに置き換える
 
@@ -101,7 +101,7 @@ zipdupes find A B --format csv > zipdupes-pairs.csv
 zipdupes find A B --modify-from A --action delete --dry-run --format csv > zipdupes-deletions.csv
 ```
 
-通常検索では比較した組の分類・判定・書庫 A・書庫 B を出力します。複数の書庫で内容を補う `UNION_SUBSET` では、書庫 B の列にすべての保存先を JSON 配列で表示します。`--dry-run` を指定すると、検証が完了した計画の操作・分類・対象・残す書庫・対象サイズ（バイト）を出力します。対象サイズは実際に空く容量とは異なります。
+通常検索では比較した組の分類・判定・書庫 A・書庫 B を出力します。複数の書庫で内容を補う `UNION_SUBSET` では、書庫 B の列に内容を補う書庫をすべて JSON 配列で表示します。`--dry-run` を指定すると、検証が完了した計画の操作・分類・対象・残す書庫・対象サイズ（バイト）を出力します。対象サイズは実際に空く容量とは異なります。
 
 `--verification full` を指定せずに CSV で削除を予行すると、完全一致・内容一致・包含の可能性がある組だけを展開して検証します。この場合、`--stats` の `candidates` は展開前の候補ペア数です。展開しない書庫では、内部ファイルの破損による警告は出ません。たとえば、部分重複しかない場合や、2 書庫に共通の内容がない場合です。同じ実体への別パスしか見つからない場合も同様です。
 
@@ -142,7 +142,7 @@ DB に保存できる計画は 1 件です。`find` に `--dry-run`・`--auto`�
 
 - `scan A [B ...]` は最新の解析結果を保存します。
 - `baseline accept A [B ...]` は現在読める有効な書庫の全体ハッシュを基準に登録します。消失した書庫の基準は残ります。
-- `verify A [B ...]` は全体を読み直します。`--deep` では内部 CRC も検証します。UNCHANGED は全体一致、MODIFIED は変更、MISSING は消失です。NEW は未登録、CORRUPTED は解析・整合性エラー、UNVERIFIED は検証不能です。未対応形式でも解析エラーになります。通常の UNCHANGED では内部の健全性を保証しません。
+- `verify A [B ...]` は全体を読み直します。`--deep` では内部 CRC も検証します。UNCHANGED は全体一致、MODIFIED は変更、MISSING は登録したパスにファイルがない状態です。NEW は未登録、CORRUPTED は解析・整合性エラー、UNVERIFIED は検証不能です。未対応形式でも解析エラーになります。通常の UNCHANGED では内部の健全性を保証しません。
 - `db stats` は実体数・パス数・エントリ数などを JSON で表示します。`db prune` は消失を確認したパスと参照のない実体を整理し、削除した行数を返します。
 
 find・scan・verify・baseline accept は `--extensionless`（別名 `--detect-extensionless`）で拡張子のない ZIP も探します。`--hash-all` は全体ハッシュの計算対象を全件に広げます。`--rehash` はキャッシュを使用しません。verify と baseline accept は常に全件の全体ハッシュを再計算します。
@@ -157,7 +157,7 @@ find・scan・verify・baseline accept は `--extensionless`（別名 `--detect-
 |---|---|
 | kind | [分類](usage.md#結果の読み方) の文字列 |
 | left, right | パス文字列。SUBSET の left が含まれる側 |
-| others | UNION_SUBSET の保存先パス配列。先頭は right。他は空配列 |
+| others | UNION_SUBSET で内容を補う書庫のパス配列。先頭は right。他は空配列 |
 | candidate | 真なら CRC とサイズに基づく候補 |
 | metrics | left・right・common・left_only・right_only は件数。common_bytes・left_bytes・right_bytes は共通・左固有・右固有の展開後バイト数。left_ratio・right_ratio・jaccard は 0～1 |
 

@@ -6,7 +6,7 @@
 
 On Linux (x86_64 or ARM64), [configure Nix](usage.en.md#install-with-nix) and run `nix develop` from the repository root. The shell provides Rust, Cargo, a C compiler, rustfmt, Clippy, rust-analyzer, and Python 3.
 
-Run `nix flake check` to build the package, run the Rust tests, and verify the packaged executable’s version. The Nix sandbox can block access to extended attributes, so the package build skips one test that checks whether files with the same owner qualify for hard linking.
+Run `nix flake check` to build the package, run the Rust tests, and verify the packaged executable's version. The Nix sandbox can block access to extended attributes, so the package build skips one test that checks whether files with the same owner qualify for hard linking.
 
 To include that test, run `nix develop -c cargo test --locked` where you can read extended attributes.
 
@@ -32,7 +32,7 @@ On Windows, replace `python3` with `python` and use `target/release/zipdupes.exe
 | compare | Multisets, agreement with a simple all-pairs comparison, partial overlap thresholds, containment direction, and combined contents of distinct files |
 | planner | Equivalence classes, containment chains and branches, retention priorities, protected archives, and empty or corrupt archives |
 | db and os | Database initialization and reload, cache invalidation, path representation, file identity, permissions, and extended attributes |
-| tui and cli | Shared selections, space estimates, separate verification baselines, and cancellation if a destination disappears |
+| tui and cli | Shared selections, space estimates, separate verification baselines, and cancellation if an archive to keep disappears |
 | csv_apply | Selective deletion in batches, preservation of the creation time, CSV export of pending rows, rejection of duplicate or mismatched rows, and refusal to reuse a completed plan |
 | safety.py | Different payloads with the same CRC32 and size, deletion, retained contents, link counts, replacement, quarantine, refusal to delete an archive that changed after a dry run, and baseline verification |
 | verify.py | Overlap thresholds, consistent dry-run CSV output across concurrency settings and runs with and without a database, same-size changes, renames, and rejection of quarantine name conflicts. On Linux, the tests also cover locks, permissions, links, and non-UTF-8 paths. |

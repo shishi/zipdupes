@@ -1,5 +1,5 @@
 # zipdupes の推奨設定です。ユーザー設定フォルダーにコピーし、UTF-8 で編集してください。
-# Copy these recommended defaults to your user configuration directory and edit the file as UTF-8.
+# Copy these recommended defaults to your user settings directory and edit the file as UTF-8.
 # コマンドラインで指定した値は今回だけ優先します。
 # Command-line options override saved values for one run.
 
@@ -67,6 +67,6 @@ keep = "first"
 # 隔離先です。この設定だけでは隔離を有効にしません。使う場合は同一ボリューム上の既存フォルダーの絶対パスにします。
 # Quarantine directory. This setting alone does not enable quarantine. Use an absolute path to an existing folder on the same volume.
 quarantine_dir = ""
-# 削除で空になった親フォルダーも削除する場合は true にします。入力ルートは残します。
-# Set to true to remove parent directories emptied by deletion. Input roots are kept.
+# 削除で空になった親フォルダーも削除する場合は `true` にします。入力ルートは残します。
+# Set `true` to remove parent directories emptied by deletion. zipdupes keeps input roots.
 remove_empty_dirs = false

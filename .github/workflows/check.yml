@@ -101,7 +101,7 @@ jobs:
             exit 1
           fi
           if printf '%s\n' "$existing" | grep -qx 'false'; then
-            echo "::error::Release $GITHUB_REF_NAME is already published. Before deleting it to rebuild, confirm the original tag-push run can still be re-run (within 30 days)."
+            echo "::error::Release $GITHUB_REF_NAME is already published. Before deleting it to rebuild, confirm that you can still re-run the CI run that the original tag push started (within 30 days)."
             exit 1
           fi
         env:

@@ -32,7 +32,7 @@ python3 tools/package.py x86_64-unknown-linux-gnu target/x86_64-unknown-linux-gn
 
 1. Cargo.toml の版を更新し、`cargo update --workspace` で Cargo.lock の版も更新して、CHANGELOG.md から未公開の表記を外します。
 2. 変更を commit して `v<version>` 形式の tag を付け、push します。
-3. CI の 3 対象がすべて成功すると、`zipdupes-<target>.zip` が 3 件付いた GitHub Release を公開します。タグと Cargo.toml の版が一致しなければ公開しません。既に公開済みの Release は上書きしません。再作成する場合は、元のタグ push の実行を特定し、再実行できること（元の実行から 30 日以内）を確認してから Release を削除し、再実行します。
+3. CI の 3 対象がすべて成功すると、`zipdupes-<target>.zip` が 3 件付いた GitHub Release を公開します。タグと Cargo.toml の版が一致しなければ公開しません。既に公開済みの Release は上書きしません。再作成する場合は、元のタグ push で動いた CI の実行を特定します。再実行できるのは元の実行から 30 日以内です。再実行できることを確認してから Release を削除し、その CI を再実行します。
 4. 公開した zip を別の場所に展開し、`sha256sum -c SHA256SUMS` と起動を確認します。
 
 ## Linux 版の再リンク
@@ -83,7 +83,7 @@ Choose a new output directory. For Windows MSVC, omit the final glibc argument. 
 
 1. Update the version in Cargo.toml, run `cargo update --workspace` to update the version in Cargo.lock, and remove the unreleased markers from CHANGELOG.md.
 2. Commit the change, create a `v<version>` tag, and push the tag.
-3. When all three CI targets succeed, CI publishes a GitHub Release with three archives named `zipdupes-<target>.zip`. It publishes nothing if the tag does not match the Cargo.toml version. It does not overwrite an already published release. To rebuild it, identify the original tag-push run and confirm that it can still be re-run (within 30 days of the original run) before you delete the release, then re-run it.
+3. When all three CI targets succeed, CI publishes a GitHub Release with three archives named `zipdupes-<target>.zip`. It publishes nothing if the tag does not match the Cargo.toml version. It does not overwrite an already published release. To rebuild it, find the CI run that the original tag push started. GitHub allows a re-run only within 30 days of the original run. Confirm that you can still re-run it, delete the release, and then re-run it.
 4. Download a published archive, unpack it in a new location, and run `sha256sum -c SHA256SUMS` and a startup check.
 
 ### Relink on Linux

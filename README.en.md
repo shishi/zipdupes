@@ -18,7 +18,7 @@ zipdupes A B
 
 ### Find and immediately delete duplicates and subsets
 
-The two `find` commands below compare archives within A and between A and B. Only archives in A can be deleted. zipdupes skips comparisons within B. An archive in A qualifies for deletion if the archive you keep contains all its files, even if it also contains additional files.
+The two `find` commands below compare archives within A and between A and B. zipdupes deletes only archives in A. zipdupes skips comparisons within B. An archive in A qualifies for deletion if the archive you keep contains all its files, even if it also contains additional files.
 
 **Back up your archives first.** `--auto` deletes verified targets without prompting or using the trash. To review the plan first, skip this command and start with the dry run.
 

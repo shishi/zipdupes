@@ -635,7 +635,7 @@ impl<'a> State<'a> {
             tr("↑/↓ or j/k  Move", "↑/↓・j/k: 移動"),
             tr(
                 "Space  Toggle selection for eligible targets",
-                "Space: 個別選択 (保護・保存先は不可)",
+                "Space: 個別選択 (保護・残す書庫は不可)",
             ),
             tr("a  Toggle all safe targets", "a: 安全一括切替"),
             tr(
@@ -703,7 +703,7 @@ impl<'a> State<'a> {
                 .iter()
                 .any(|r| r.kind == Kind::Equivalent && targets.contains(&r.target))
             {
-                lines.push(tr("The hard link uses the entry names, structure, and compression of the archive you keep.", "内部名・構造・圧縮方式も保存先のものに置き換わります。").into());
+                lines.push(tr("The hard link uses the entry names, structure, and compression of the archive you keep.", "内部名・構造・圧縮方式も残す書庫のものに置き換わります。").into());
             }
         }
         let mut sorted: Vec<usize> = targets.into_iter().collect();
@@ -747,7 +747,7 @@ impl<'a> State<'a> {
         };
         let instructions = tr(
             "[ ] Scroll sideways. Safe targets start selected. Select manual targets individually for deletion. Protected archives and archives to keep are ineligible.",
-            "[ ] で横移動。安全は初期選択済み / 手動(部分・複数書庫による包含)は削除時のみ個別選択 / 保護・保存先は選択不可",
+            "[ ] で横移動。安全は初期選択済み / 手動(部分・複数書庫による包含)は削除時のみ個別選択 / 保護・残す書庫は選択不可",
         );
         let hints = if self.searching {
             instructions.to_string()
@@ -827,7 +827,7 @@ impl<'a> State<'a> {
                             .count();
                         trf!(
                             "{}{} Keep: {}  Targets: {}  Selected: {}",
-                            "{}{} 保存先: {} 対象{}件 選択{}件",
+                            "{}{} 残す書庫: {} 対象{}件 選択{}件",
                             arrow,
                             if protected {
                                 tr("[Protected]", "[保護]")

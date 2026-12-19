@@ -10,7 +10,7 @@
 - 完全一致の書庫は全体ハッシュを再照合し、操作時の再展開を省きます。
 - 削除・隔離・ハードリンク置換を対話画面で選べます。
 - `--modify-from` で比較範囲を絞り、検索結果や変更予定を CSV に出力できます。
-- 別ボリュームへの隔離は予行でも拒否します。対話画面には等価な書庫へのリンクを許可したかどうかを表示します。
+- 別ボリュームへの隔離は予行でも拒否します。対話画面には内容が一致する書庫へのリンクを許可したかどうかを表示します。
 - CI が作る 3 対象の同梱物を、版タグの push で GitHub Release に公開します。
 
 ## Changelog
@@ -19,7 +19,7 @@
 
 ### 1.0.0
 
-- Find duplicate ZIP files and archives that contain other archives’ contents. Store the index in SQLite and check files against a baseline.
+- Find duplicate ZIP files and archives that contain other archives' contents. Store the index in SQLite and check files against a baseline.
 - Dry runs save the verified plan in the database. Run `apply` for all pending changes or `apply --csv` to delete selected archives.
 - Use `show` to view a saved plan without rechecking archives. Run `show --format csv` to export only pending operations.
 - Recheck whole-file hashes for exact matches without decompressing the same archives again.
